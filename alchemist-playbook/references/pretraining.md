@@ -30,6 +30,7 @@ Verification tags: `[config]` = read from official config/model card,
 | SmolLM2 1.7B `[paper]` | 1.7B | 11T | 5.0e-4 | 2000 steps | WSD, final 10% decay | 2M tokens | 2048 | 256 H100, Nanotron; 4-stage data mixture |
 | Pythia suite `[paper]` | 70M–12B | 300B | ~1e-3 → ~1.2e-4 by size | 1% steps | cosine → 10% | 2M (1024×2048) | 2048 | controlled data order, 154 checkpoints — best ablation sandbox |
 | DeepSeek-V3 `[paper]` | 671B MoE (37B active) | 14.8T | 2.2e-4 | 2K steps | see §2 multi-phase | 3072 → 15360 seqs over first 469B tokens | 4096 | FP8 training, MTP auxiliary loss |
+| DeepSeek-V4 Pro / Flash `[paper 2606.19348]` | Pro 1.6T MoE (49B active) / Flash 284B MoE (13B active) | 33T / 32T text | 2.0e-4 (Pro) / 2.7e-4 (Flash) | 2000 steps linear | constant "for most of the training" → cosine to 1/10 of peak "near the end" (§2) | ramp "from a small size" to **94.4M (Pro) / 75.5M (Flash)**, then constant (§3) | 4K → 16K → 64K → 1M; dense attention for the first 1T tokens (Flash; "longer" for Pro), then CSA sparse at 64K after a short indexer warmup (§7) | Muon (0.95, wd 0.1, update RMS 0.18, hybrid Newton–Schulz) + AdamW (0.9, 0.95, ε 1e-20, wd 0.1) on embeddings / head / RMSNorm / mHC gates (stability.md §5); mHC n_hc 4; MTP depth 1, loss weight 0.3 → 0.1 at decay onset; bias speed 0.001 + seq-balance 1e-4; spikes handled by Anticipatory Routing + SwiGLU clamping (stability.md §5) |
 | DeepSeek-V4.1-Flash `[paper 2609.19969]` | 552B backbone + 196B Engram MoE (8B active prefill / 16B decode) | 45T multimodal (text : multimodal 7 : 1) | 2.6e-4 | 2000 steps linear | constant to 28T → cosine to 2.6e-5 by 40T → constant 2.6e-5 to 45T (§2) | **fixed 100.6M tokens, no ramp** | 64K from scratch with sparse attention (no dense warmup) → 1M at 34T | Muon (head-wise on Q/K) + AdamW on norms + Sinkhorn-momentum on embeddings/head (stability.md §5); no MTP in pretraining; per-modality load-balance biases; "no instability" |
 | MiniCPM `[paper]` | 1.2/2.4B | ~1T | 0.01 under their muP-style parametrization (not comparable to SP LRs) | — | WSD, decay ≈ last 10% | ~4M | — | origin of WSD; sharp loss drop during decay phase |
 | Kimi K2 `[paper]` | 1T MoE (32B active) | 15.5T | — | — | — | — | — | Muon + QK-Clip (τ=100): zero loss spikes; see stability.md |
@@ -75,6 +76,17 @@ mixture change is disclosed for the tail, so treat the 10%-of-peak hold as
 the anneal window `[inferred]`. Implied steps at the fixed 100.6M batch:
 ≈447K total — ≈278K constant, ≈119K cosine, ≈50K tail `[inferred]`.
 
+**Constant → cosine (DeepSeek-V4 Pro / Flash)** `[paper 2606.19348]` — the
+parent of the V4.1-Flash schedule, one step simpler: warmup 2000 steps →
+constant 2.7e-4 (Flash, 32T tokens) / 2.0e-4 (Pro, 33T) "for most of the
+training" → cosine to 2.7e-5 / 2.0e-5 "near the end". No final low-LR hold
+is described and the decay onset is not given in tokens; the only anchor is
+that the MTP loss weight drops 0.3 → 0.1 "upon the start of learning rate
+decay". The smaller model takes the higher peak (2.7e-4 vs 2.0e-4) — the
+usual size-vs-LR direction, carried into the Muon era by the 0.18 RMS match
+(stability.md §5). The 1M sequence-length stage sits inside this schedule
+(§7), not in a separate post-decay phase.
+
 **Speech differs**: Whisper used linear-to-zero after only 2048 warmup steps;
 OWSM v3.1 needed 60K warmup steps (piecewise). See references/speech.md.
 
@@ -89,6 +101,11 @@ Verified ramp schedules:
   tokens → 16M after 2.87T tokens.
 - DeepSeek-V3 `[paper]`: 3072 → 15360 sequences during first 469B tokens,
   then constant.
+- DeepSeek-V4 `[paper 2606.19348]`: "from a small size" to **75.5M** tokens
+  (Flash, 284B) / **94.4M** (Pro, 1.6T), then constant "during most of the
+  training" — V3's ramp policy at ≈5–6× the token batch; the starting size
+  and ramp length are not stated. Its successor V4.1-Flash (below) dropped
+  the ramp entirely.
 - PaLM `[paper]`: 512 → 1024 → 2048 sequences in phases.
 - Counter-example — DeepSeek-V4.1-Flash `[paper 2609.19969]`: **no ramp**;
   100.6M tokens per step for all 45T tokens, first at 64K and then at 1M
@@ -532,6 +549,60 @@ loses a few points on fine-grained retrieval; **DSA was the only lossless
 option** because it selects tokens rather than compressing state. Rationale
 they measured: ~90% of attention entries at long context are redundant;
 DSA cuts long-sequence attention compute ~1.5–2×.
+
+**Million-token hybrid-attention MoE (DeepSeek-V4 Pro / Flash) `[paper
+2606.19348]`** — the architecture V4.1-Flash inherits; only what differs or
+is first stated here:
+- **Sequence-length and sparsity schedule**: 4K → 16K → 64K → 1M, with
+  **dense attention for the first 1T tokens** (Flash; Pro "starts with a
+  longer stage of dense attention", length not given), sparse attention
+  switched on at 64K after "a short stage to warm up the lightning indexer",
+  then sparse for the rest of the run. V4.1-Flash went sparse from token
+  zero (below), so both routes now exist above 30T tokens; the dense warmup
+  is the conservative one `[heuristic]`. Token counts per length stage are
+  not stated.
+- **Hybrid CSA + HCA stack**: the first two layers are pure sliding-window
+  (Flash) or HCA (Pro); after that CSA and HCA interleave. CSA compresses
+  every m = 4 tokens into one KV entry and runs DSA top-k over the
+  compressed entries (k = 512 Flash / 1024 Pro; indexer 64 heads × 128
+  dims); HCA compresses every m' = 128 tokens and attends densely. Both are
+  MQA with one shared KV head (head dim 512; 64 / 128 query heads; latent
+  query dim 1024 / 1536; output projection in 8 / 16 groups of 1024), a
+  128-token sliding-window branch in every layer, learnable attention-sink
+  logits, partial RoPE on the last 64 dims (position −i re-applied to the
+  attention output), and **RMSNorm on each query head and on the compressed
+  KV entry right before core attention** — the reason QK-Clip was dropped
+  (stability.md §5). Stated payoff: V4-Pro at 1M context needs 27% of the
+  per-token FLOPs and 10% of the KV cache of DeepSeek-V3.2 (Flash 10% / 7%).
+- **mHC residual stream** (manifold-constrained hyper-connections): residual
+  width × n_hc = 4; the residual mixing matrix is projected onto doubly
+  stochastic matrices with t_max = 20 Sinkhorn–Knopp iterations (spectral
+  norm ≤ 1 and closed under products, so deep stacks stay non-expansive —
+  plain hyper-connections "frequently exhibit numerical instability when
+  stacking multiple layers"); input / output maps pass through a sigmoid
+  (output scaled 2σ); the dynamic gates α are "initialized to small
+  values". Overhead after fused kernels, selective recompute and a DualPipe
+  tweak: 6.7% of the overlapped 1F1B pipeline stage.
+- **MoE**: DeepSeekMoE with 1 shared + 256 (Flash) / 384 (Pro) routed
+  experts, 6 active, expert hidden 2048 / 3072; affinity score
+  Sqrt(Softplus(·)) instead of V3's sigmoid; the dense FFNs of the first
+  blocks replaced by **hash-routed MoE layers** (first 3 MoE layers, expert
+  chosen by token ID); the routing-node limit removed; auxiliary-loss-free
+  balancing at bias update speed 0.001 plus a 1e-4 sequence-level balance
+  loss. MTP depth 1 kept from V3, loss weight 0.3 → 0.1 at LR-decay onset
+  (V4.1-Flash later dropped pretraining MTP).
+- **Data**: >32T tokens (Flash 32T, Pro 33T) of math, code, web, long
+  documents (scientific papers and technical reports prioritised) and a
+  larger multilingual corpus; agentic data added in mid-training; web
+  filtering for "batched auto-generated and templated content" against
+  model collapse; the V3 tokenizer plus a few context-construction special
+  tokens, vocabulary still 128K; token-splitting and FIM inherited;
+  documents packed to minimise truncation with **sample-level attention
+  masking** (a change from V3). Mixture ratios and stage sizes are not
+  stated.
+- Not stated: gradient clipping, training dtype beyond reuse of V3's "FP8
+  training framework", initialization, RoPE base, per-stage token counts,
+  ramp start size, dense-warmup length for Pro.
 
 **Muon-era multimodal MoE defaults (DeepSeek-V4.1-Flash) `[paper
 2609.19969]`:**

@@ -24,6 +24,7 @@ report, `[reported]` secondary source.
 18. Gradient-free weight editing by an LLM (Weight-Space Programming) `[reported]`
 19. Data- and environment-scale post-training at a frontier MoE (DeepSeek-V4.1-Flash)
 20. Production post-training: joint RLVR + RLHF, specialist teachers, two-stage MOPD, MTP boosting (Nemotron 3.5)
+21. Cascade RL with multi-domain on-policy distillation: stage order, per-domain settings, the MOPD-vs-RL comparison (Nemotron-Cascade 2)
 
 ## 1. Algorithm chooser
 
@@ -53,6 +54,7 @@ report, `[reported]` secondary source.
 | Several RL runs across scaffolds or configurations must be aggregated into the next run | Model-merge their checkpoints to re-initialize the successive RL run (§19) | DeepSeek-V4.1-Flash: merged re-inits gave gains in task performance and token efficiency and let RL keep scaling across heterogeneous scaffolds |
 | Users need a selectable reasoning effort / token budget from one checkpoint | Effort-conditioned RL: effort prefix, rewards normalized within (prompt, effort) subgroups, exponentially decaying length penalty (§19); or low-effort SFT traces + budget-truncated samples + ≈4% length-rewarded RL prompts (§20) | V4.1-Flash: effort 60–80 keeps most of max accuracy at under half the tokens; Nemotron 3.5 medium effort: 2.2× fewer tokens for ≈9% accuracy |
 | Production multi-teacher OPD after a joint RL stage (several specialists, one student) | Branch every teacher from the student's own RL checkpoint; two-stage MOPD with self-anchor and proximal teacher (§20) | Nemotron 3.5 Super: 512 → 1,024 prompts × 1 rollout, LR 2e-6 → 3e-6, 30 + 40 steps; fast-converging domains first because some benchmarks peak then regress |
+| Several RL domains (instruction following, STEM MCQA, tool calling, human preference, long context, competitive code, SWE) must go into one mid-size model and you must pick a stage order, or decide which domains may train jointly | Cascade RL (§21): domain-wise strictly on-policy GRPO stages ordered to minimize interference, a mixed stage only for non-conflicting domains with similar response lengths and verification times, and an MOPD re-balancing stage whose teachers are the cascade's own best checkpoints | Nemotron-Cascade 2 (30B-A3B, released model + SFT/RL data): IF-RL first because it costs ArenaHard while GenRM RLHF costs IF nothing; MOPD reached ArenaHard Hard 85.5 in 52 steps vs 80.7 for RLHF at 160, and AIME25 92.0 in 30 steps vs 91.0 for GRPO at 25 — the only Cascade-RL study with every stage's settings stated |
 | Any stage above when the user has not fixed a trainer, or asks how to implement, launch, or evaluate it | NVIDIA NeMo stack: Nemotron steps and recipes (Megatron-Bridge, AutoModel, NeMo-RL) + NeMo Gym environments (nemo-stack.md) | default implementation route (repo decision 0007); the recipe values above map onto its config keys (nemo-stack.md §9); the user's existing trainer still wins |
 
 ## 2. SFT recipes
@@ -71,6 +73,7 @@ report, `[reported]` secondary source.
 | GRAPE-curated SFT | Llama3.1-8B / Qwen2.5-7B / Mistral-7B | 1e-5 | — | — | 1 | 256 | — | `[paper]` App. D; batch 256, micro 2; data = lowest-base-model-perplexity responses (§16) |
 | Nemotron 3.5 agentic SFT (midtraining eval protocol) | N-3.5 Lightning-30B-A3B / Super-120B-A12B, base or midtrained | 2e-5 | cosine → 5e-6 | — | 33B tokens (short) / 100B (full) | 64 seqs | 262144 | `[paper 2610.22019]` Table 17; Adam (0.9, 0.95), wd 0.1, clip 1.0; ~430K trajectories from several scaffolds, mostly GLM-5.2-generated; assistant turns + tool calls in the loss, tool responses masked |
 | Nemotron 3.5 Super production SFT | N-3.5 Super-120B-A12B after midtraining + 1M recovery (vision projector warmed up first) | 1e-5 | **constant** | 100 packed samples ≈ 9,100 records | not stated (stage 1 general → small stage 2 re-blend) | 32 packed seqs | 524288 (packed) | `[paper 2610.38095]` §3.1; Adam (0.9, 0.95), wd 0.1, clip 1.0; two shared-weight MTP layers kept with aux-loss 0.3; reasoning responses <5,000 tokens dropped; differs from the 2e-5-cosine experimental SFT above (§20) |
+| Nemotron-Cascade-2 SFT | Nemotron-3-Nano-30B-A3B-Base | **5e-5 → 5e-6** | cosine | 200 steps | ≈1.5 (33,000 of 40,000 max steps) | 64 packed seqs | 262144 (packed) | `[config — HF dataset card, identical to paper 2603.19220 Table 7]` AdamW (0.9, **0.98**), wd 0.1; single stage over ≈24.8M samples in 8 domains (card counts); 5× the peak LR of the Nemotron 3.5 production SFT on the same base family, cosine instead of constant — two published regimes for one base, neither ablated against the other (§21) |
 
 Rules that matter more than the LR:
 
@@ -350,6 +353,16 @@ format violations, ≈15% faster per trajectory). Single seed, 20 steps —
 **not** evidence that midtraining raises RL headroom, and the authors say
 so.
 
+**Strictly on-policy GRPO = REINFORCE with group-normalized rewards
+(Nemotron-Cascade 2)** `[paper 2603.19220 §4.1.2]`: sample G rollouts,
+take **one** gradient update, so the importance ratio is exactly 1 and
+the clip never binds; KL term removed (except 0.03 in the RLHF stage),
+entropy coefficient 0, token-level loss. The stage-by-stage settings
+(128 × 16, LR 3e-6 AdamW in every stage, 22–180 steps, max response 16K–118K)
+and the dynamic-filter / overlong-penalty rules are in §21; the
+Nemotron-class LR regime they share with the NeMo-RL configs below is
+discussed in nemo-stack.md §5.
+
 **NeMo-RL GRPO as shipped for Nemotron models** `[config — NVIDIA-NeMo/Nemotron
 recipe configs at commit 1c3e781; full tables in nemo-stack.md §5]`: the Nano 3 / Lightning 3.5 / Super 3 recipes run GRPO with **KL 0**,
 a **constant LR of 3e-6 / 4e-6 / 3e-6** after a 10-iteration warmup, Adam
@@ -406,6 +419,8 @@ README), nor is the repetition-penalty coefficient.
 | Coding agent fills the context window or hits turn caps; longer SFT barely moves SWE-bench | base pretrained at short context with no agent traces — SFT alone cannot supply repository-scale context use | 256K agentic midtraining with masked tool responses before SFT (pretraining.md §4): SWE-bench Pro context-fill failures 4.1% → 0.6%, turn-cap hits 11 → 1, Verified +3.8 after identical SFT |
 | GRPO on an MoE: rollout-vs-trainer logprob error grows, run destabilizes | sequence-level aux-loss load balancing active during RL shifts routing between inference and training | freeze the router, fp32 router dtype, load balancing "none", aux-loss 0 (Nemotron NeMo-RL configs, nemo-stack.md §5); keep importance-sampling correction on |
 | Instruction following drops after domain or language SFT of an instruct model, and replay does not recover it | the capability was installed by RL, not SFT — SFT replay cannot put it back | budget an RL stage after SFT; replay still protects knowledge and math (Nemotron SFT guidebook, §2) |
+| A later RL stage pulls down a benchmark an earlier stage raised (IF-RL costs ArenaHard; RLHF run in thinking + non-thinking modes costs IFBench; long-context RL mixed with other domains costs unrelated benchmarks) | inter-domain interference in sequential RL — asymmetric, so the order matters | put the fragile domain first and the repairing domain later (IF-RL → … → RLHF), keep conflicting domains in separate stages, RLHF in thinking mode only, then re-balance with MOPD from the cascade's own best checkpoints (§21, Nemotron-Cascade 2) |
+| RM-scored agentless SWE RL destabilizes | prompts on which no rollout scores above 0.5 dominate the update | mask the loss for prompts whose rollouts all score ≤ 0.5; in execution-based SWE RL drop 100%-pass instances and 90% of 0%-pass instances (§21) |
 
 ## 7. Evaluation discipline
 
@@ -780,7 +795,9 @@ preconditions hold by design.
 
 The production-scale instance of this pattern with stated numerics (LR,
 prompts, steps, teacher shares, two-stage scheduling, proximal teacher) is
-Nemotron 3.5 Super's MOPD, §20.
+Nemotron 3.5 Super's MOPD, §20; the controlled MOPD-vs-RL comparison at
+matched checkpoints, with the objective written out, is Nemotron-Cascade 2,
+§21.
 
 ## 14. Synthetic-data curation by feature coverage (FAC / SAE)
 
@@ -858,6 +875,11 @@ top-k support and renormalized on it (Student Top-K) `[paper §2.2]`.
    pushed toward its pre-RL checkpoint regressed almost exactly to pre-RL
    performance) `[paper]`. What works: a teacher that gained capability
    the student's pipeline never saw — e.g. via its own RL.
+   The precondition is about *capability the student currently lacks*,
+   not lineage: Nemotron-Cascade 2 (§21) uses its own **initial SFT
+   checkpoint** as the math teacher after two RLVR stages had eroded
+   math, and MOPD recovered teacher-level AIME25 — the ancestor held
+   what the RL'd student had lost `[paper 2603.19220 §4.4]`.
 
 Global reward quality does NOT substitute for these: the *failing* 7B
 teacher separated correct from incorrect rollouts as well as the
@@ -1263,6 +1285,39 @@ parameters" matches neither 8B nor 16B active vs V4-Pro's 49B and ignores
 the Engram parameters; head-wise Muon is described as Query-only in one
 sentence and Query + Key in another.
 
+**Lineage — DeepSeek-V4 Pro / Flash** `[paper 2606.19348]` (the backbone and
+pipeline V4.1-Flash extends; pretraining in pretraining.md §1–§3, §7): V4
+already replaced V3.2's mixed-RL stage with OPD. Per-domain specialists
+(math, code, agent, instruction following) each run SFT → GRPO with
+"hyper-parameters closely aligned with" R1 / V3.2 (none restated), then
+**more than ten teachers** are merged into one student by full-vocabulary
+reverse-KL OPD, Σ_i w_i · KL(π_θ ‖ π_E_i) on student rollouts; V4.1 raised
+the count to >40. The stated reason for full vocabulary: the usual
+token-level KL estimate reused as a per-token advantage "leads to high
+variance in gradient estimation and often causes training instability".
+Teacher logits are never materialised — last-layer hidden states are cached
+and pushed through each teacher's head on the fly, samples ordered by
+teacher so one head is resident at a time. Three fixed **effort modes**
+(Non-think / Think High / Think Max) are separate RL configurations —
+"distinct length penalties and context windows during RL training" (values
+not given) plus a system-prompt instruction for Max; evaluation windows 8K /
+128K / 384K at temperature 1.0. V4.1's continuous 1–100 effort scale
+(above) replaces this. **No scalar reward model**: hard-to-verify tasks use
+rubric-guided data judged by a generative reward model that *is the actor*,
+RL-trained jointly with its generative role. **FP4 QAT in post-training**
+(MXFP4 on expert weights and the indexer QK path; FP4 → FP8 dequantisation
+is lossless when 1×32 sub-block scales stay within range of the 128×128 FP8
+block, so the FP8 trainer is reused unchanged; STE through the quantiser;
+rollouts on native FP4 so sampling matches deployment; index scores FP32 →
+BF16 for a 2× faster top-k at 99.7% recall) is where V4.1's "FP4 main-KV
+QAT" line descends from. One rollout-infrastructure rule stated as a
+correctness fact: **regenerating preempted samples from scratch is
+length-biased** (short responses survive interruptions), hence a
+token-granular write-ahead log plus saved KV cache to resume mid-sample.
+Not stated for V4: SFT data / LR / epochs; RL LR / batch / group size / KL /
+clip / steps; OPD teacher weights w_i; per-mode penalty constants and RL
+context windows.
+
 **Not stated (do not invent):** SFT data, LR, epochs; RL LR, batch, GRPO
 group size, KL, clip, step counts; off-policy ratio and staleness
 thresholds; effort-penalty constants; teacher list for the OPD stage.
@@ -1402,7 +1457,9 @@ tokens enter the loss):
 - Infra: teachers as independent non-colocated inference fleets (TP 8, EP
   8) sized to each domain's share and sequence length; MTP heads trained
   jointly throughout. **No MOPD ablation** (vs SFT-only, RL-only, or
-  single-teacher) and no per-benchmark before / after numbers are given.
+  single-teacher) and no per-benchmark before / after numbers are given —
+  for the matched-checkpoint MOPD-vs-GRPO / MOPD-vs-RLHF comparison on the
+  30B-A3B sibling, see §21.
   Total ≈ 56K prompts `[inferred arithmetic]` — far fewer steps than the RL
   stages that fed it.
 

@@ -5,6 +5,35 @@ listed separately in each entry. The version here must match
 `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`
 (locked by `tests/test_doc_consistency.py`).
 
+## 1.6.0 — DeepSeek-V4
+
+Knowledge:
+
+- Add the DeepSeek-V4 technical report (arXiv 2606.19348; V4-Pro 1.6T /
+  49B active and V4-Flash 284B / 13B active, >32T tokens, 1M context) — the
+  run whose optimizer configuration DeepSeek-V4.1-Flash "builds upon".
+  `pretraining.md` §1 gains the Pro / Flash row (2.0e-4 / 2.7e-4 peaks,
+  batch ramp to 94.4M / 75.5M, 4K → 16K → 64K → 1M), §2 the plain
+  constant → cosine schedule, §3 the V4 ramp beside V4.1's no-ramp
+  counter-example, §7 a million-token hybrid-attention block (1T dense
+  warmup before sparse attention, CSA + HCA settings, mHC n_hc 4 / 20
+  Sinkhorn iterations, hash-routed early MoE layers, Sqrt(Softplus)
+  affinity, sample-level masking, data notes, what is not stated).
+  `stability.md` §2 a MoE-outlier spike row, §3 the ε 1e-20 lineage, §5 the
+  trillion-scale Muon block: 0.95 / wd 0.1 / update-RMS 0.18 with the hybrid
+  Newton–Schulz coefficients, the AdamW parameter group, QK-RMSNorm in
+  place of QK-Clip, and the two spike fixes (Anticipatory Routing, SwiGLU
+  clamping). `post-training.md` §19 a lineage paragraph: SFT → GRPO
+  specialists → >10-teacher full-vocabulary OPD replacing mixed RL, fixed
+  effort modes, actor-as-generative-reward-model, MXFP4 QAT, and the
+  length-bias rule for resuming preempted rollouts. Bibliography row added;
+  the V4.1-Flash row no longer calls V4 "not separately reviewed".
+
+Packaging:
+
+- Dashboard DATA block gains the source row; archive rebuilt; version 1.6.0
+  in both plugin manifests.
+
 ## 1.5.0 — DeepSeek-V4.1-Flash, Nemotron 3.5 post-training, weight-space programming
 
 Knowledge:

@@ -39,14 +39,16 @@ When a user reports a spike or NaN, walk this order:
 | Slow logit growth → blowup | attention-logit or output-logit divergence | QK-norm; z-loss; see §4 |
 | Late-run spikes at large scale | LR too high for late loss landscape | check schedule actually decays; Wortsman: instability grows with scale at fixed LR `[paper]` |
 | Immediate NaN step 1 | init/precision/mask bug | overfit-1-batch test; fp32 norms |
+| Recurring spikes in a large MoE that rollbacks do not cure | outliers in the MoE layers, amplified by the router ("vicious cycle induced by routing") | Anticipatory Routing + SwiGLU clamping (§5, DeepSeek-V4 `[paper 2606.19348]`) |
 
 ## 3. Optimizer stability stack (cheap, do first)
 
 - **β₂ = 0.95** (from 0.999). Long second-moment memory is the spike
   amplifier at scale. LLaMA, OLMo, DeepSeek all ship 0.95 `[paper/config]`.
 - **ε = 1e-8** (from 1e-5). OLMo 2 found large ε distorts updates;
-  config-verified `[config]`. DeepSeek-V4.1-Flash runs its residual AdamW
-  group (norms, non-matrix params) at **ε = 1e-20** `[paper 2609.19969]` —
+  config-verified `[config]`. DeepSeek-V4 and V4.1-Flash run their residual
+  AdamW group (norms, non-matrix params) at **ε = 1e-20** `[paper
+  2606.19348, 2609.19969]` —
   the rule is "small enough not to bias updates", not one specific decade.
 - **Global grad clip 1.0** — universal. If clip events are frequent
   (>~1% of steps) the LR is too high; clipping is a seatbelt, not a brake
@@ -102,8 +104,36 @@ When a user reports a spike or NaN, walk this order:
   pretrain **without any clipping strategy**. Contrast with K2 above: both
   are trillion-scale Muon+MLA runs; K2 bolted on QK-Clip (τ=100), GLM-5
   restructured the orthogonalization so no clip was needed.
+- **Muon at 1.6T with no clip at all** (DeepSeek-V4 Pro / Flash `[paper
+  2606.19348]` — the configuration V4.1-Flash "builds upon"): Muon
+  (Nesterov momentum 0.95, decoupled wd 0.1) on every weight matrix, update
+  RMS rescaled to **0.18** so the AdamW LR — 2.0e-4 Pro / 2.7e-4 Flash — is
+  reused as-is; per step the orthogonalised matrix is scaled by
+  √max(n, m) · γ and applied as W ← W(1 − ηλ) − ηO. AdamW (0.9, 0.95,
+  ε 1e-20, wd 0.1) covers the embeddings, the prediction head, all RMSNorm
+  weights, and the static biases and gates of the mHC modules (the
+  training-setup section lists only the first three; the optimizer section
+  adds the mHC terms). Orthogonalisation is a **hybrid Newton–Schulz**: 10
+  iterations, the first 8 with (a, b, c) = (3.4445, −4.7750, 2.0315) for
+  fast convergence, the last 2 with (2, −1.5, 0.5) to pin singular values
+  at 1; it is stable in BF16 matmuls, so MoE gradients are synchronised in
+  stochastically rounded BF16 (all-to-all + local FP32 sum rather than a
+  ring reduce-scatter). **No QK-Clip**: RMSNorm on each query head and on the
+  single compressed KV entry "effectively prevents attention logits from
+  exploding" — the third trillion-scale Muon answer to logit growth: K2
+  clipped, GLM-5 split per head, V4 normalised. Not head-wise and no
+  Sinkhorn-momentum; both are V4.1-Flash additions (next bullet). **Spikes
+  still happened** and were traced to MoE outliers that routing amplified;
+  rollbacks alone "do not prevent the recurrence". Two fixes, mechanism
+  admittedly not understood: **Anticipatory Routing** — routing indices
+  computed with the parameters from step t − Δt (cached from a look-ahead
+  forward pass, ≈20% wall-clock while on), auto-enabled after a short
+  rollback whenever a spike is detected and switched off again later, "all
+  without compromising model performance"; and **SwiGLU clamping** — linear
+  branch clamped to [−10, 10], gate capped at 10, on for the whole run of
+  both models. Gradient clipping is never mentioned.
 - **Head-wise Muon with an RMS-matched LR** (DeepSeek-V4.1-Flash `[paper
-  2609.19969]`): Muon (Nesterov momentum 0.95, decoupled wd 0.1) on every
+  2609.19969]`; the V4 block above with the changes below): Muon (Nesterov momentum 0.95, decoupled wd 0.1) on every
   linear matrix with the update RMS rescaled to **0.18** so the AdamW
   learning rate (2.6e-4) is reused as-is ("close to the factor 0.2 used in
   Moonlight"); Q/K projections orthogonalized **per head** (the same per-head

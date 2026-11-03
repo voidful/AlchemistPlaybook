@@ -352,6 +352,7 @@ const DATA = {
     { n: "Pythia", id: "2304.01373", a: "Pretraining", v: "paper", u: "Controlled suite; checkpoint density for dynamics studies" },
     { n: "DeepSeek-V3", id: "2412.19437", a: "Pretraining", v: "paper", u: "Multi-phase LR, batch ramp, FP8 tile-wise scaling, MTP" },
     { n: "DeepSeek LLM scaling", id: "2401.02954", a: "Pretraining", v: "paper", u: "Batch ↑ / LR ↓ trends with compute" },
+    { n: "DeepSeek-V4 (Pro / Flash)", id: "2606.19348", a: "Pretraining", v: "paper", u: "1.6T/49B and 284B/13B MoE, 33T/32T tokens, 1M context; Muon 0.95 / wd 0.1 / RMS 0.18 + hybrid Newton–Schulz, QK-RMSNorm instead of QK-Clip; batch ramp to 94.4M/75.5M, 2.0e-4/2.7e-4 constant→cosine; 1T dense warmup then CSA+HCA sparse at 64K; mHC n_hc 4; Anticipatory Routing + SwiGLU clamping; SFT→GRPO specialists→>10-teacher OPD, FP4 QAT" },
     { n: "DeepSeek-V4.1-Flash", id: "2609.19969", a: "Pretraining", v: "paper", u: "552B+196B Engram MoE, 45T multimodal tokens, fixed 100.6M batch (no ramp), 2.6e-4 constant→cosine→2.6e-5 tail, 64K sparse attention from scratch; head-wise Muon + Sinkhorn-momentum; sample-level async RL dispatch, merge re-init between RL runs, >40-teacher OPD, effort control" },
     { n: "MiniCPM", id: "2404.06395", a: "Pretraining", v: "paper", u: "WSD origin; decay-phase loss drop; muP-style transfer" },
     { n: "Chinchilla", id: "2203.15556", a: "Pretraining", v: "paper", u: "~20 tokens/param compute-optimal" },
