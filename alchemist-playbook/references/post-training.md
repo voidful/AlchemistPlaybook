@@ -1501,3 +1501,175 @@ passes, stage-2 blend; RL loss form, clip, KL, entropy, step count beyond
 vision-tool-use teacher batch / LR / steps; alignment-teacher numerics;
 MOPD token budget and ablations; MTP-boosting LR / batch; every Lightning
 SFT and RL value.
+
+## 21. Cascade RL with multi-domain on-policy distillation: stage order, per-domain settings, the MOPD-vs-RL comparison (Nemotron-Cascade 2)
+
+Nemotron-Cascade 2 `[paper 2603.19220, v2 2026-03-22; HTML read 2026-11-03]`
+is the NVIDIA study behind the production MOPD of §20: a 30B-A3B MoE
+post-trained from **Nemotron-3-Nano-30B-A3B-Base** through SFT and seven
+domain-wise RL stages with one MOPD re-balancing stage in the middle. It is
+the one Cascade-RL paper that states every stage's batch, LR, steps, length
+cap, and reward, and NVIDIA released the model, the SFT data
+(`nvidia/Nemotron-Cascade-2-SFT-Data`), and the RL data
+(`nvidia/Nemotron-Cascade-2-RL-data`: IF-RL 45,879 / multi-domain 18,147 /
+MOPD 6,171 / SWE-RL 3,612 prompts). **No training YAML exists** — neither
+NVIDIA-NeMo/Nemotron (no Cascade recipe as of 2026-11-03) nor NeMo-RL (which
+ships the MOPD algorithm doc, `mopd-*` example configs for Qwen3-1.7B and
+Nemotron Super Omni, and a `nemotron_cascade2_sft` dataset loader at
+`b0b7dd5`, but no Cascade-2 config) — so SFT values are `[config]` only
+because the HF dataset card repeats paper Table 7, and every RL value is
+`[paper]`. Trainer: NeMo-RL; long-context rewards through NeMo Gym.
+
+**Pipeline (§4.1, Figure 2):** SFT → **IF-RL → multi-domain RL → MOPD →
+RLHF → long-context RL → code RL → SWE RL** (agentless, then execution-based
+agentic; the paper does not say whether both ran sequentially in the final
+model). Three ordering rules the authors state (§4.1.1, §4.2.2):
+
+1. **Put the fragile domain first and its repairer later.** IF-RL "can
+   negatively impact human alignment capabilities (e.g., ArenaHard), while
+   our subsequent generative-reward-model-based RLHF has a negligible impact
+   on instruction following scores" — so IF is maximized first and RLHF
+   recovers alignment afterwards. The early IF-RL checkpoint also becomes a
+   teacher for MOPD. (Nemotron-Cascade 1 ordered the stages differently; the
+   order "is a dynamic function of the model's underlying behaviors".)
+2. **Merge domains into one stage only when they neither conflict nor
+   differ in cost.** MCQA + agentic tool calling + structured output trained
+   jointly with "no performance degradation" and gains on MMLU-Pro,
+   τ²-Bench, IFBench; their response lengths and verification times are
+   similar, so no straggler waiting. Long-context RL is the counter-example:
+   "incorporating other domains during long-context RL negatively affects
+   performance on unrelated benchmarks" → long-context data only. No
+   numbers are given for either comparison `[paper — qualitative]`.
+3. **Insert MOPD as the stabilization point.** Cascade RL "does not fully
+   eliminate capability drift as the number of training environments
+   increases": RLVR "often reduces model entropy and shortens reasoning
+   traces" (math regresses), RLHF "can partially trade off against
+   instruction-following" → distill from the cascade's own best checkpoints.
+
+**SFT** (§2 table row; `[config — HF card = Table 7]`): single stage, packed
+to 256K, GBS 64, AdamW (0.9, **0.98**), wd 0.1, **5e-5 → 5e-6 cosine**, 200
+warmup steps, 33,000 of 40,000 scheduled steps ("optimal performance after
+approximately 1.5 epochs"). Card domain counts: math 5.23M (1.8M
+tool-calling + 2.6M non-tool competition math + 816K proof generation /
+verification), science 2.72M, general chat 13.97M (incl. ≈700K two-agent
+role-play multi-turn), IF 820K, safety 3,570, conversational agent 822K,
+SWE agent 440K (125K agentic in **non-thinking** mode + 389K agentless in
+thinking mode), terminal agent 490K per §3.2.10 (the card repeats the
+822,213 conversational-agent count here — card artifact). SWE data
+ablation `[paper §3.2.9]`: agentic-only SFT 48.9 pass@1 / 62.8 pass@4 vs
+agentic + agentless 49.9 / 65.2 on SWE-bench Verified (OpenHands) → keep
+the agentless localization / repair / test-generation data. Teachers:
+DeepSeek-V3.2(-Speciale), GPT-OSS-120B, Qwen3-235B-A22B, DeepSeek-V3-0324.
+Chat template: a prepended empty `<think></think>` selects non-thinking
+mode; `/think` tags removed.
+
+**RL objective, every stage** `[paper §4.1.2, Eq. 1]`: GRPO run **strictly
+on-policy** — one group of G rollouts, one gradient update — so the
+importance ratio is exactly 1 and no clip is needed; **KL term removed**
+(the objective is REINFORCE with group-normalized advantages and
+token-level loss); entropy coefficient 0; staleness 0 by construction.
+Exception: RLHF keeps **KL 0.03** "to keep the model capabilities on other
+domains". Dynamic filtering (drop all-correct / all-wrong groups) in IF-RL.
+Settings `[paper — Tables 8–10 + §4.2–4.8]`, LR **3e-6 AdamW (0.9, 0.95)**
+in every stage, temperature 1.0 unless noted:
+
+| Stage | Prompts × rollouts | Steps | Max response | Top-p | Overlong filter (Table) | Data / reward |
+| --- | --- | --- | --- | --- | --- | --- |
+| IF-RL | 128 × 16 | 180 | 49K | 1.0 | False (text: unfinished responses get reward 0 — an overlong *penalty*, added because long IF-RL "can lead to excessive token usage") | Nano-v3 verifiable-IF set; thinking mode only; **no reward model** (thinking mode scored higher on IFBench) |
+| Multi-domain RL | 128 × 16 | 70 | 49K | 1.0 | True | 55% STEM MCQA / 30% Workplace-Assistant tool calling / 15% structured output (Nano-v3 blend) |
+| MOPD | 128 × 4 = 512 responses (later: 512 × 1 "slightly more stable, similar results") | 52 (text: converges in 40–50) | 98K | 1.0 | False | see below |
+| RLHF | 128 × 16 | 25 (text: "around 30") | 16K | 1.0 | True (text: "without applying overlong filtering") | GenRM Qwen3-235B-A22B-Thinking-2507 (HelpSteer3-trained), **all-pairs** comparison per prompt, Nano-v3 aggregation + length-normalized reward + quality-gated conciseness bonus; HelpSteer3 + commercial arena-140k subset + synthetic safety; thinking mode only |
+| Long-context RL | 128 × 16 | 30 ("rapid increase in generated tokens beyond that point") | 49K total, input ≤ 32K | 1.0 | True (text: no overlength filtering) | Nano-v3 long-context sets only; NeMo Gym; LLM judge Qwen3-235B-A22B-Instruct-2507 |
+| Code RL | 128 × 16 | 22 | **118K** | 0.95 | True | 3.5K prompts left after removing everything GPT-OSS-120B solves 8/8; strict binary test reward; 2,048 executions per step in 427.2 s on 384 CPU cores (async verifier) |
+| Agentless SWE RL | 128 × 16 | 40–50 | 98,304 | 1.0 | — | code-repair prompts with golden + top-5 retrieved localizations, easy ones filtered; **GPT-OSS-120B as reward model**; loss masked for prompts where no rollout scores > 0.5 (they "degrade the stability") |
+| Execution-based agentic SWE RL (Table 10) | **16 × 64 = 1,024** | not stated | 256K context, **200 turns** | temp **0.8** | — | OpenHands scaffold, unit-test rewards; SWE-Gym 20% + R2E-Subset 80%; instances solved 16/16 dropped, 90% of 0/16 instances dropped; LR 3e-6 → **0** with 10 warmup steps (the only decayed RL schedule) |
+
+Tables 8–9 print the optimizer row as "AdamW / Adam / AdamW" across columns;
+the text says AdamW throughout — treat as a table artifact. Prompt-pass
+arithmetic `[inferred]`: IF-RL 23,040 prompts ≈ half the 45,879-prompt set;
+multi-domain 8,960 ≈ half of 18,147; code RL 2,816 ≈ 0.8 of 3.5K; MOPD 128
+× 52 = 6,656 ≈ one pass over the 6,171 MOPD prompts.
+
+**MOPD** `[paper §4.4, Eq. 2–4]` — the written-out version of the §20
+objective:
+
+```
+a_t   = log π_teacher_d(y_t | s_t) − log π_train(y_t | s_t)      # sampled token only, no top-k, no full vocab
+r_t   = π_train(y_t | s_t) / π_inf(y_t | s_t)                    # train-vs-inference-engine ratio
+w_t   = sg[r_t] · 1[0.5 ≤ r_t ≤ 2.0]                             # truncated IS weight
+L     = −E[ (1/|V(y)|) Σ_{t∈V(y)} w_t · sg[a_t] · log π_train(y_t | s_t) ]   # V(y) = valid response tokens
+```
+
+One teacher per sample, chosen by the prompt's domain (hard routing, as in
+§13). Teachers are **the cascade's own checkpoints**: math = the **initial
+SFT checkpoint** (the two RLVR stages had eroded math; see §15), RLHF
+teacher = RLHF run from the SFT checkpoint, multi-domain teacher = best
+checkpoint after IF-RL + multi-domain RL; selection rule "strongest
+validation checkpoint for each benchmark category". Same tokenizer and
+vocabulary by construction. Prompts: the RLHF / IF-RL / multi-domain RL
+pools plus AceReason-Math (HF counts: 1,853 math / 1,854 IF / 927 STEM /
+927 structured / 610 workplace). Hyperparameters (text): **LR 2e-6 with a
+linear warmup over the first 30 steps from 2e-7** — "gradient norms are
+substantially larger at the beginning of training and decrease rapidly
+after the warm-up phase" (Fig. 3b) — IS bounds **[0.5, 2.0]**; reverse KL
+to the teachers falls to ≈0.01 by step 60 (Fig. 3a). **Table 8 lists the
+MOPD LR as 3e-6 and 52 steps** — paper-internal inconsistency; quote the
+text value with the warmup when recommending, and say so.
+
+**Evidence** — matched-checkpoint comparisons, not full ablations:
+
+- **MOPD vs GRPO on math** (Fig. 3c, AIME25 avg@64, same start, math-only
+  data): GRPO 89.9 → 91.0 after 25 steps; MOPD **92.0 within 30 steps** =
+  teacher level.
+- **MOPD vs RLHF on alignment** (Table 3, ArenaHard v2 Hard / Creative):
+  start 71.5 / 40.6; RLHF 100 steps 81.7 / 68.6, 160 steps 80.7 / 71.2;
+  **MOPD 52 steps 85.5 / 71.0**. Dense token-level advantage vs sparse
+  sequence reward is the authors' explanation.
+- **Agentless RL transfers to the agentic scaffold** (Table 4, SWE-bench
+  Verified): Agentless-Mini avg@4 41.9 → 44.3, pass@4 55.2 → 57.4;
+  OpenHands avg@4 49.8 → 50.8, pass@4 64.2 → 65.0 — repair skill alone
+  generalizes across scaffolds.
+- **RLHF mode ablation** (qualitative): thinking + non-thinking RLHF
+  converged faster and scored slightly higher, but the IF drop was
+  "substantial enough that the gains obtained in the earlier RLVR stage
+  cannot be fully recovered" → thinking mode only.
+- **IF-RL**: IFBench 83.13% (§4.2) / 82.9 (Table 1) from 71.5 at the Nano
+  baseline.
+
+**Vs Nemotron-3-Nano-30B-A3B** (Table 1; same base, different
+post-training, so a *pipeline* comparison, not an ablation): AIME25 89.1 →
+92.4, HMMT-Feb25 84.6 → 94.6, LiveCodeBench v6 68.3 → **87.2**, LCB-Pro
+Medium 3.5 → 27.6, HLE 10.6 → 17.7, ArenaHard v2 67.7 → 83.5, IFBench 71.5
+→ 82.9, MultiChallenge 38.5 → 45.3, NIAH@1M 94.8 → 99.0, τ²-Bench 49.0 →
+58.9, Terminal-Bench 2.0 8.5 → 21.1, SWE-bench Verified (OpenHands) 38.8 →
+50.2, MMLU-ProX 59.5 → 72.5; **regressions**: BFCL v4 53.8 → 52.9, WMT24++
+86.2 → 84.1; GPQA-Diamond 73.0 → 76.1 and MMLU-Pro 78.3 → 79.8 barely move.
+Against Qwen3.5-35B-A3B it wins math, code, ArenaHard, IFBench and loses
+knowledge (MMLU-Redux 86.3 vs 93.3, GPQA 76.1 vs 84.2), long-context
+reasoning (AA-LCR 39.1 vs 58.5), and every agentic benchmark (τ² 58.9 vs
+81.2, Terminal-Bench 21.1 vs 40.5, SWE-V 50.2 vs 69.2) — a reasoning-first
+cascade, consistent with where its RL steps went. IMO 2025 35/42, IOI 2025
+439.28 and ICPC-WF 10/12 use heavy test-time scaling (generate-verify-refine
+with 128 proofs × 64 verifications; up to 50 rounds × 40 candidates per IOI
+subtask), not plain sampling.
+
+**Evaluation notes worth copying:** avg@64 AIME / HMMT at 131K budget,
+temp 1.0; IMO-ProofBench graded by DeepSeek-V3.2-Speciale with the rule
+"if any of 64 judge runs scores 0, the score is 0, else the mean" — mean
+alone over-scored DeepSeek-Math-V2 by 11.9 points vs its human rating,
+the rule cut that to 4.2; τ²-Bench with *latest-turn* thought retention
+scores 3–5 points above the official no-carry-over protocol because the
+SFT data was built that way — state the retention policy.
+
+**Paper-internal inconsistencies** (cite the table, name the source): MOPD
+LR 2e-6-with-warmup (text) vs 3e-6 (Table 8); MOPD steps 40–50 vs 52;
+RLHF steps ≈30 vs 25; RLHF and long-context overlong filtering "not
+applied" (text) vs True (Table 9); IFBench 83.13 vs 82.9.
+
+**Not stated (do not invent):** SFT token count; per-stage before / after
+benchmark values (Figure 2 is an image); any numeric domain-wise-vs-mixed
+or stage-order ablation; a forgetting measurement across stages; agentic
+SWE-RL step count and the agentless → agentic ordering; MOPD
+teacher-selection thresholds; RLHF, long-context, and code-RL prompt sets
+(not in the HF release); a Nemotron-Cascade 1 row in Table 1 (only
+Cascade-14B in the coding table: LCB v6 74.6 vs 87.2); GPU budget.

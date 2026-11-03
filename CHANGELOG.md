@@ -5,6 +5,38 @@ listed separately in each entry. The version here must match
 `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`
 (locked by `tests/test_doc_consistency.py`).
 
+## 1.7.0 — Nemotron-Cascade 2: Cascade RL stage order and the MOPD-vs-RL comparison
+
+Knowledge:
+
+- Add Nemotron-Cascade 2 (arXiv 2603.19220) as the controlled study behind
+  the Nemotron 3.5 production MOPD. `post-training.md` §21: the SFT →
+  IF-RL → multi-domain RL → MOPD → RLHF → long-context RL → code RL → SWE RL
+  cascade with every stage's prompts × rollouts, LR, steps, length cap,
+  sampling, overlong handling, and reward or verifier (Tables 8–10); the
+  three stage-ordering rules (fragile domain first and its repairer later,
+  merge only non-conflicting domains with similar lengths, MOPD as the
+  stabilization point); the strictly on-policy no-KL GRPO form; the MOPD
+  objective written out (sampled-token advantage, truncated importance
+  weights [0.5, 2.0], 30-step LR warmup) with the cascade's own checkpoints
+  as teachers; the matched-checkpoint evidence (AIME25 MOPD 92.0 at 30
+  steps vs GRPO 91.0 at 25; ArenaHard Hard 85.5 at 52 MOPD steps vs 80.7
+  at 160 RLHF steps; agentless SWE RL transferring to OpenHands); the
+  comparison against Nemotron-3-Nano-30B-A3B and Qwen3.5-35B-A3B; the
+  paper-internal inconsistencies and what the paper leaves unstated. §1
+  chooser row for multi-domain cascades, §2 SFT row (`[config]` from the
+  HF dataset card: 5e-5 → 5e-6 cosine, GBS 64 × 256K, AdamW β₂ 0.98), §5
+  strictly-on-policy GRPO note, §6 interference and agentless-SWE-RL rows,
+  pointers from §13, §15, §20. `diagnostics.md`: sequential-RL
+  interference, long-context RL token blow-up, OPD first-step gradient
+  norms, IF-RL response lengthening.
+
+Packaging:
+
+- Bibliography row (released model, SFT and RL datasets; no training YAML
+  in NVIDIA-NeMo/Nemotron or NeMo-RL); dashboard DATA source row; archive
+  rebuilt; version 1.7.0 in both plugin manifests.
+
 ## 1.6.0 — DeepSeek-V4
 
 Knowledge:
