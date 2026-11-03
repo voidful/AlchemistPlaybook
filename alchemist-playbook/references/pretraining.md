@@ -30,6 +30,7 @@ Verification tags: `[config]` = read from official config/model card,
 | SmolLM2 1.7B `[paper]` | 1.7B | 11T | 5.0e-4 | 2000 steps | WSD, final 10% decay | 2M tokens | 2048 | 256 H100, Nanotron; 4-stage data mixture |
 | Pythia suite `[paper]` | 70M–12B | 300B | ~1e-3 → ~1.2e-4 by size | 1% steps | cosine → 10% | 2M (1024×2048) | 2048 | controlled data order, 154 checkpoints — best ablation sandbox |
 | DeepSeek-V3 `[paper]` | 671B MoE (37B active) | 14.8T | 2.2e-4 | 2K steps | see §2 multi-phase | 3072 → 15360 seqs over first 469B tokens | 4096 | FP8 training, MTP auxiliary loss |
+| DeepSeek-V4.1-Flash `[paper 2609.19969]` | 552B backbone + 196B Engram MoE (8B active prefill / 16B decode) | 45T multimodal (text : multimodal 7 : 1) | 2.6e-4 | 2000 steps linear | constant to 28T → cosine to 2.6e-5 by 40T → constant 2.6e-5 to 45T (§2) | **fixed 100.6M tokens, no ramp** | 64K from scratch with sparse attention (no dense warmup) → 1M at 34T | Muon (head-wise on Q/K) + AdamW on norms + Sinkhorn-momentum on embeddings/head (stability.md §5); no MTP in pretraining; per-modality load-balance biases; "no instability" |
 | MiniCPM `[paper]` | 1.2/2.4B | ~1T | 0.01 under their muP-style parametrization (not comparable to SP LRs) | — | WSD, decay ≈ last 10% | ~4M | — | origin of WSD; sharp loss drop during decay phase |
 | Kimi K2 `[paper]` | 1T MoE (32B active) | 15.5T | — | — | — | — | — | Muon + QK-Clip (τ=100): zero loss spikes; see stability.md |
 | LFM2 dense `[paper]` | 0.35–2.6B | 10T + 1T mid | not disclosed (distillation-driven) | — | accel. decay in midtrain | — | 4096 → 32768 | AdamW (0.9,0.95) wd 0.1 clip 1.0; hybrid gated short-conv + GQA (6–8 attn of 16–30 layers); distilled from LFM1-7B; ~10% input dropout; see §6 |
@@ -65,6 +66,15 @@ open-ended or when you plan repeated data-mix experiments off one trunk.
 333B → constant 7.3e-6 for final 167B. Effectively WSD with a structured
 tail. Evidence that "constant + planned anneals" scales to frontier runs.
 
+**Constant → cosine → constant tail (DeepSeek-V4.1-Flash)** `[paper
+2609.19969]` — warmup 2000 steps → constant 2.6e-4 until 28T of 45T tokens
+(62%) → cosine to 2.6e-5 by 40T → hold 2.6e-5 for the last 5T. Same family
+as V3's multi-phase constant with a simpler tail. The 1M context extension
+happened at 34T, inside the cosine, not as a separate post-decay stage. No
+mixture change is disclosed for the tail, so treat the 10%-of-peak hold as
+the anneal window `[inferred]`. Implied steps at the fixed 100.6M batch:
+≈447K total — ≈278K constant, ≈119K cosine, ≈50K tail `[inferred]`.
+
 **Speech differs**: Whisper used linear-to-zero after only 2048 warmup steps;
 OWSM v3.1 needed 60K warmup steps (piecewise). See references/speech.md.
 
@@ -80,6 +90,12 @@ Verified ramp schedules:
 - DeepSeek-V3 `[paper]`: 3072 → 15360 sequences during first 469B tokens,
   then constant.
 - PaLM `[paper]`: 512 → 1024 → 2048 sequences in phases.
+- Counter-example — DeepSeek-V4.1-Flash `[paper 2609.19969]`: **no ramp**;
+  100.6M tokens per step for all 45T tokens, first at 64K and then at 1M
+  sequence length (≈96 sequences per step at 1M `[inferred]`). The largest
+  published fixed-batch run: a ramp is a choice, not a requirement, once the
+  batch already sits far above the early-training critical batch size
+  `[heuristic]`.
 
 Why ramp: early in training gradients are large and noisy-but-informative —
 small batches buy more updates per FLOP; later, gradient noise dominates and
@@ -516,6 +532,41 @@ loses a few points on fine-grained retrieval; **DSA was the only lossless
 option** because it selects tokens rather than compressing state. Rationale
 they measured: ~90% of attention entries at long context are redundant;
 DSA cuts long-sequence attention compute ~1.5–2×.
+
+**Muon-era multimodal MoE defaults (DeepSeek-V4.1-Flash) `[paper
+2609.19969]`:**
+- **Sparse attention from scratch.** The whole 45T run used CSA2 sparse
+  attention at 64K "without any dense attention warmup stages"; only 4 of 40
+  layers compute global KV (3 encoder "Full" layers + 1 decoder), the rest
+  reuse it; a 128-token sliding window in every layer; indexer top-k 512.
+  The GLM-5 retrofit above and from-scratch sparse pretraining are now both
+  published routes.
+- **Causal encoder–decoder split** (20 + 20 layers, YOCO-style): the
+  decoder's global KV is projected from the encoder's final hidden state, so
+  prefill runs only the encoder.
+- **MoE**: 1 shared + 384 routed experts, 6 active, SwiGLU clamped at 10;
+  auxiliary-loss-free balancing with **separate expert-bias corrections for
+  text and image tokens** (bias update speed 0.001 each) plus a 1e-4
+  sequence-level balance loss.
+- **Design the vision tower for the optimizer**: linear (not conv) patch
+  embedding "to ensure compatibility with the Muon optimizer"; the ViT stays
+  frozen until the LR-decay onset (28T), then unfreezes at a smaller LR
+  (value not stated); projector trainable throughout. ViT pre-stage: SigLIP
+  contrastive on ~47B pairs at ≤224 px (higher resolution "contribute[s]
+  little"), then an autoregressive stage attached to a throwaway 4B MoE on
+  236B tokens at 544–1344 px.
+- **Defer structure to post-training when it can be trained train-aware**:
+  FP4 main-KV QAT (SWA KV kept FP8 — "sensitive to quantization"), the
+  hierarchical sparse indexer, SWA bounded-replay simulation, and the DSpark
+  speculative drafter (first trained with the backbone frozen, then
+  co-trained with stop-grad into the backbone) were all introduced after
+  pretraining. No MTP during backbone pretraining.
+- **Data rule**: filter model-generated text with little information gain
+  (weak-model outputs, machine translation) as "implicit duplication" that
+  is "detrimental over long training horizons"; "refrained from large-scale
+  data synthesis".
+- Not stated: gradient clipping, training dtype, tokenizer/vocab, RoPE
+  extension method, mixture ratios beyond 7 : 1.
 
 ## 8. Pre-launch checklist
 

@@ -276,7 +276,7 @@
 // DATA — the only block to edit when facts change (docs/conventions.md).
 // ============================================================================
 const DATA = {
-  updated: "2026-10-27",
+  updated: "2026-11-03",
   repo: "https://github.com/voidful/AlchemistPlaybook",
   stats: [
     { v: "auto:sources", k: "sources in the bibliography" },
@@ -290,7 +290,7 @@ const DATA = {
   routing: [
     { topic: "Text-LLM baseline — starting config, peak LR by size, cross-stage comparison", file: "text-llm-baselines.md" },
     { topic: "Pretraining from scratch — schedules (cosine/WSD), batch ramp, data mixes, midtraining/annealing (incl. 256K agentic midtraining), distillation, curriculum, edge architectures", file: "pretraining.md" },
-    { topic: "Post-training — SFT, DPO, SimPO, ORPO, KTO, PPO, GRPO, RLVR, reward models, model merging", file: "post-training.md" },
+    { topic: "Post-training — SFT, DPO, SimPO, ORPO, KTO, PPO, GRPO, RLVR, reward models, model merging, weight editing", file: "post-training.md" },
     { topic: "Stability — loss spikes, NaN, divergence, grad-norm anomalies, precision, QK-norm, z-loss, MuonClip", file: "stability.md" },
     { topic: "PEFT — LoRA, QLoRA, low-budget fine-tuning", file: "peft.md" },
     { topic: "Speech — ASR, speech translation, SSL, Whisper/OWSM, ESPnet", file: "speech.md" },
@@ -308,6 +308,7 @@ const DATA = {
         { lr: 3e-4,  who: "LLaMA-7B/13B, OLMo-7B [config]" },
         { lr: 5e-4,  who: "SmolLM2-1.7B, 11T tokens" },
         { lr: 6e-4,  who: "OLMo-2-32B [config]" },
+        { lr: 2.6e-4, who: "DeepSeek-V4.1-Flash 552B MoE, Muon RMS-matched [paper]" },
         { lr: 8e-5,  who: "Llama 3 405B (below band — scale)" } ] },
       { name: "Full SFT",        lo: 2e-6, hi: 2e-5, anchors: [
         { lr: 5e-6,  who: "Tulu 3 [config]" },
@@ -351,6 +352,7 @@ const DATA = {
     { n: "Pythia", id: "2304.01373", a: "Pretraining", v: "paper", u: "Controlled suite; checkpoint density for dynamics studies" },
     { n: "DeepSeek-V3", id: "2412.19437", a: "Pretraining", v: "paper", u: "Multi-phase LR, batch ramp, FP8 tile-wise scaling, MTP" },
     { n: "DeepSeek LLM scaling", id: "2401.02954", a: "Pretraining", v: "paper", u: "Batch ↑ / LR ↓ trends with compute" },
+    { n: "DeepSeek-V4.1-Flash", id: "2609.19969", a: "Pretraining", v: "paper", u: "552B+196B Engram MoE, 45T multimodal tokens, fixed 100.6M batch (no ramp), 2.6e-4 constant→cosine→2.6e-5 tail, 64K sparse attention from scratch; head-wise Muon + Sinkhorn-momentum; sample-level async RL dispatch, merge re-init between RL runs, >40-teacher OPD, effort control" },
     { n: "MiniCPM", id: "2404.06395", a: "Pretraining", v: "paper", u: "WSD origin; decay-phase loss drop; muP-style transfer" },
     { n: "Chinchilla", id: "2203.15556", a: "Pretraining", v: "paper", u: "~20 tokens/param compute-optimal" },
     { n: "Data-constrained scaling", id: "2305.16264", a: "Pretraining", v: "paper", u: "~4 epochs of repeated data ≈ fresh data" },
@@ -397,6 +399,8 @@ const DATA = {
     { n: "GRAPE", id: "2502.04194", a: "Post-training", v: "paper", u: "Pick lowest base-model-perplexity response per instruction, then plain SFT; beats 405B-generated data" },
     { n: "On-Policy Distillation (TML)", id: "thinkingmachines.ai", a: "Post-training", v: "reported", u: "Dense per-token reverse-KL reward; ~7-10× fewer steps than RL; anti-forgetting self-teacher", link: "https://thinkingmachines.ai/blog/on-policy-distillation/" },
     { n: "SEED", id: "2607.14777", a: "Post-training", v: "config", u: "Self-evolving OPD for agentic RL: policy analyzes its own trajectories into hindsight skills, gated self-distillation joint with GRPO; no teacher, no inference-time skill bank" },
+    { n: "Weight-Space Programming (MIT CSAIL blog)", id: "blog 2026-11-02", a: "Post-training", v: "reported", u: "Gradient-free LLM weight editing: Qwen3.5-0.8B looping fix (one MLP direction, 0.016% of weights) MATH-500 7.9→48.1, token-limit hits 93→33%; removes obstacles, adds no ability (Gemma 3 270M null); not peer-reviewed", link: "https://rikiyat.github.io/blog/weight-space-programming/" },
+    { n: "Nemotron 3.5 Super/Lightning post-training (NVIDIA)", id: "2610.38095", a: "Post-training", v: "paper", u: "Two-stage SFT (1e-5 constant, 524K packing, GBS 32) → joint RLVR+RLHF (512×16, router replay + FP32 head) → specialist teachers from one checkpoint → two-stage MOPD (2e-6/3e-6, 30+40 steps, proximal teacher α=0.2) → MTP boosting; decontamination + harness spread" },
     { n: "Whisper", id: "2212.04356", a: "Speech", v: "paper", u: "Per-size LRs (1.5e-3→1.75e-4), β₂ 0.98, ε 1e-6, warmup 2048" },
     { n: "OWSM v3.1", id: "2401.16658", a: "Speech", v: "config", u: "Piecewise warmup 60K, peak 2e-4 (medium), CTC 0.3" },
     { n: "OWSM v4", id: "2506.00338", a: "Speech", v: "paper", u: "CTC-segmentation realign → filter 370K→166K h; data-first lesson" },

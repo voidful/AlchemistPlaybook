@@ -206,6 +206,8 @@ when the policy is a Nemotron-class hybrid MoE:
 | Gym tutorial, Nano 9B v2 on `workplace_assistant` `[reported — gym docs; YAML lives in the NeMo RL repo]` | 4 × 4 | 32,768 | Adam 5e-6 → min 5e-7, wd 0.01, β (0.9, 0.999), clip 1.0; 10 steps | LOO baseline, normalized rewards | TP 8, one node | agent `max_steps 6` set in the Gym config, not in NeMo RL |
 | DGX Station GRPO `[reported — usage-cookbook]` | — | 16,384 | — | sync GRPO, Megatron Core | two GB300 Stations, EP 2, colocated vLLM one TP rank per GPU, activation checkpointing + 75% optimizer CPU offload; NeMo RL pinned at `7fa6e55` plus two patches | `nvarc` (ARC-AGI `python_inductive`) |
 
+**Paper cross-check** `[paper 2610.38095]`: the Nemotron 3.5 report states the production RL at global batch 8,192 with 16 rollouts per sample, max generation 80K → 128K, router replay plus an FP32 LM head (train/inference KL error cut by more than an order of magnitude), and, for the reasoning teacher, "the learning rate remains 4e-6" — consistent with the Lightning 3.5 `stage2_rl` row above. The `super35 rl teacher <name>` / `super35 rl mopd` steps correspond to the teacher and two-stage MOPD stages whose paper values (512 → 1,024 prompts × 1 rollout, LR 2e-6 → 3e-6, 30 + 40 steps, proximal teacher α = 0.2, importance-weight mask [0.2, 5]) are recorded in post-training.md §20.
+
 **LR regime note.** These GRPO LRs (3e-6–5e-6) sit above the dense,
 KL-anchored 3e-7–1e-6 PPO/GRPO band in text-llm-baselines.md §3. They go
 with **KL 0, constant schedule, weight decay 0, frozen MoE routers, and

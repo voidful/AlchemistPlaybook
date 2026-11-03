@@ -21,6 +21,9 @@ report, `[reported]` secondary source.
 15. When on-policy distillation works: preconditions, mechanism, recovery (Rethinking OPD)
 16. Reasoning-SFT data curation: question quality, answer multiplicity, base-model fit (OpenThoughts / GRAPE)
 17. Self-evolving hindsight-skill distillation for agentic RL (SEED)
+18. Gradient-free weight editing by an LLM (Weight-Space Programming) `[reported]`
+19. Data- and environment-scale post-training at a frontier MoE (DeepSeek-V4.1-Flash)
+20. Production post-training: joint RLVR + RLHF, specialist teachers, two-stage MOPD, MTP boosting (Nemotron 3.5)
 
 ## 1. Algorithm chooser
 
@@ -46,6 +49,10 @@ report, `[reported]` secondary source.
 | Picking (or debugging) an OPD teacher for a single student | Check the two preconditions first (§15) | Rethinking-OPD: pattern-mismatched or same-pipeline teachers fail even when they benchmark higher — OPD is reverse KL at *student-visited* states, so the teacher must differ there |
 | Agentic RL where sparse episode rewards leave intermediate decisions unguided, and no stronger teacher exists | Self-evolving hindsight-skill OPD joint with GRPO (SEED, §17) | dense token-level signal from the policy's *own* trajectory analysis; beats GRPO on ALFWorld/WebShop/search-QA at 1.7–7B |
 | Agentic-coding post-training on a base that pretrained at short context with no agent traces; SFT keeps growing to compensate and later RL gains shrink | Insert a 256K **agentic midtraining** stage before SFT (pretraining.md §4, Nemotron 3.5) and keep SFT short | +3.8 SWE-bench Verified / +7.0 Multilingual / +3.5 Pro after identical SFT at 30B-A3B; traces capped at 10–15% of the blend so the stage does not become a long SFT; tool responses masked |
+| Small model has a *diagnosed, localized* weight-level defect (e.g. degenerate looping) and no data or training budget | Gradient-free LLM weight edit (§18) `[reported]` | Weight-Space Programming blog: Qwen3.5-0.8B MATH-500 7.9→48.1 by subtracting one MLP direction (0.016% of weights); removes an obstacle, adds no missing ability (Gemma 3 270M null) — blog evidence, closed editor model |
+| Several RL runs across scaffolds or configurations must be aggregated into the next run | Model-merge their checkpoints to re-initialize the successive RL run (§19) | DeepSeek-V4.1-Flash: merged re-inits gave gains in task performance and token efficiency and let RL keep scaling across heterogeneous scaffolds |
+| Users need a selectable reasoning effort / token budget from one checkpoint | Effort-conditioned RL: effort prefix, rewards normalized within (prompt, effort) subgroups, exponentially decaying length penalty (§19); or low-effort SFT traces + budget-truncated samples + ≈4% length-rewarded RL prompts (§20) | V4.1-Flash: effort 60–80 keeps most of max accuracy at under half the tokens; Nemotron 3.5 medium effort: 2.2× fewer tokens for ≈9% accuracy |
+| Production multi-teacher OPD after a joint RL stage (several specialists, one student) | Branch every teacher from the student's own RL checkpoint; two-stage MOPD with self-anchor and proximal teacher (§20) | Nemotron 3.5 Super: 512 → 1,024 prompts × 1 rollout, LR 2e-6 → 3e-6, 30 + 40 steps; fast-converging domains first because some benchmarks peak then regress |
 | Any stage above when the user has not fixed a trainer, or asks how to implement, launch, or evaluate it | NVIDIA NeMo stack: Nemotron steps and recipes (Megatron-Bridge, AutoModel, NeMo-RL) + NeMo Gym environments (nemo-stack.md) | default implementation route (repo decision 0007); the recipe values above map onto its config keys (nemo-stack.md §9); the user's existing trainer still wins |
 
 ## 2. SFT recipes
@@ -63,6 +70,7 @@ report, `[reported]` secondary source.
 | OpenThinker3-7B (reasoning distillation) | Qwen2.5-7B-Instruct | 8e-5 | cosine | ratio 0.1 | 5 | 512 seqs | not stated | `[config]` HF model card + paper App. D Table 9; AdamW (0.9, **0.999**), wd 0, packing; 1.2M QwQ-32B traces (§16) |
 | GRAPE-curated SFT | Llama3.1-8B / Qwen2.5-7B / Mistral-7B | 1e-5 | — | — | 1 | 256 | — | `[paper]` App. D; batch 256, micro 2; data = lowest-base-model-perplexity responses (§16) |
 | Nemotron 3.5 agentic SFT (midtraining eval protocol) | N-3.5 Lightning-30B-A3B / Super-120B-A12B, base or midtrained | 2e-5 | cosine → 5e-6 | — | 33B tokens (short) / 100B (full) | 64 seqs | 262144 | `[paper 2610.22019]` Table 17; Adam (0.9, 0.95), wd 0.1, clip 1.0; ~430K trajectories from several scaffolds, mostly GLM-5.2-generated; assistant turns + tool calls in the loss, tool responses masked |
+| Nemotron 3.5 Super production SFT | N-3.5 Super-120B-A12B after midtraining + 1M recovery (vision projector warmed up first) | 1e-5 | **constant** | 100 packed samples ≈ 9,100 records | not stated (stage 1 general → small stage 2 re-blend) | 32 packed seqs | 524288 (packed) | `[paper 2610.38095]` §3.1; Adam (0.9, 0.95), wd 0.1, clip 1.0; two shared-weight MTP layers kept with aux-loss 0.3; reasoning responses <5,000 tokens dropped; differs from the 2e-5-cosine experimental SFT above (§20) |
 
 Rules that matter more than the LR:
 
@@ -444,6 +452,11 @@ weight-space merging has no published success — the working recipe is
 multi-teacher on-policy distillation with domain routing (§13, Agents-A1;
 "teachers are not merged at the parameter level" `[paper]`).
 
+**Merging between RL runs** `[paper 2609.19969]`: DeepSeek-V4.1-Flash
+merges checkpoints from parallel RL runs (different scaffolds or
+configurations) to *re-initialize* the next run — a third use of merging
+beyond souping and capability combination; details in §19.
+
 ## 9. The Spectrum-to-Signal Principle (SSP): SFT = diversity, RL = signal
 
 The "SFT first, always" default (§1) tells you to *do* SFT before RL. SSP
@@ -503,6 +516,10 @@ post-training moves (it shares the SSP/MGPO core with the 1.5B):
   band. This is an alternative to weight-space merging (§8) for unifying
   specialists: distill *behavior* instead of averaging *weights*. (Self-
   distillation LR/epochs/batch are **not stated**.)
+
+Two further length-control recipes live elsewhere: effort-conditioned RL
+with (prompt, effort)-subgroup-normalized rewards (DeepSeek-V4.1-Flash,
+§19) and the SFT + RL effort-mode co-design of Nemotron 3.5 (§20).
 
 ## 11. Asynchronous agentic RL and cross-stage distillation (GLM-5)
 
@@ -564,6 +581,11 @@ generative RMs (robust, high variance) — across three objective tiers
 (foundational correctness → emotional intelligence → task-specific quality),
 plus **human-written exemplars as style anchors** to counter convergence
 toward "model-like" prose `[paper]`.
+
+DeepSeek-V4.1-Flash's asynchronous stack adds the one controlled lesson GLM-5
+does not state — dispatch granularity (batch-level oscillates, prompt-level
+stalls, sample-level works) — plus merge re-initialization between RL runs;
+see §19.
 
 ## 12. Turn-level local RL from SFT trajectories (PivotRL)
 
@@ -755,6 +777,10 @@ domain branches, MiniCPM5's capability-RL runs) are branched from the
 student's own SFT checkpoint (thinking-pattern match by construction) and
 carry RL-gained capability the student lacks, i.e. both Rethinking-OPD
 preconditions hold by design.
+
+The production-scale instance of this pattern with stated numerics (LR,
+prompts, steps, teacher shares, two-stage scheduling, proximal teacher) is
+Nemotron 3.5 Super's MOPD, §20.
 
 ## 14. Synthetic-data curation by feature coverage (FAC / SAE)
 
@@ -1040,3 +1066,381 @@ prefix-length decay of dense token signals is the open question
 β_opd/λ_opd and several batch/epoch values only via the repo, whose
 defaults do not everywhere match the paper's stated setup (e.g. the
 skills-prompt baseline script runs G=4 on search vs the paper's N=8).
+
+## 18. Gradient-free weight editing by an LLM (Weight-Space Programming) `[reported]`
+
+**Status of the evidence.** Blog post with public logs and an edited
+checkpoint ("Sparks of Weight-Space Programming", Takehi, Teoh, Zhang,
+Khattab — MIT CSAIL, 2026-11-02); no peer-reviewed paper; the editor is a
+closed frontier model (GPT-6 Astra). Everything in this section is
+`[reported]`. Cite it as a technique under study, never as a recipe value.
+
+**What it is.** A frontier LLM is handed a network's weights (tensors in a
+Python sandbox, optionally with a bounded number of forward passes), reasons
+about what each layer computes or should compute, and writes the edit
+directly — no loss, gradients, optimizer, or labeled training signal. It is
+weight-space arithmetic like §8 merging, but the operand is authored by the
+editing model rather than taken from a sibling checkpoint.
+
+**The one LLM-training-relevant result** `[reported]`. Qwen3.5-0.8B (base)
+looped: 93.0% of MATH-500 answers hit the 32,768-token limit. With 7,469
+GSM8K + 7,275 MATH practice problems available in the sandbox and 10 / 25 /
+50 forward passes, the editor found one direction written by the MLPs of
+layers 15 and 19 and subtracted it from 64 output columns in each
+(131,072 weights, 0.016% of the model). Sampling: temperature 0.6, top-p
+0.95, top-k 20, presence penalty 1.5.
+
+| Qwen3.5-0.8B | MATH-500 | GSM8K | IFEval | % hitting token limit |
+| --- | --- | --- | --- | --- |
+| Base | 7.9 | 13.8 | 21.0 | 93.0 |
+| 10 passes | 12.3 | 25.7 | 49.0 | 87.2 |
+| 25 passes | 14.1 | 25.1 | 39.9 | 86.4 |
+| 50 passes | 48.1 | 67.1 | 62.3 | 33.1 |
+
+Scores average 16 samples on AMC23, 4 on MATH-500 / Minerva Math /
+OlympiadBench / GPQA Diamond, 2 on GSM8K / IFEval, 1 on MMLU-Pro (fixed
+1,000 questions). IFEval rising with the math scores is consistent with
+the edit removing a generic degenerate-repetition direction rather than
+adding math skill `[inferred]`.
+
+**The null result that bounds it** `[reported]`. Gemma 3 270M rarely loops
+(8.5% hit the limit) and gained nothing: MATH-500 6.8 → 7.0 / 7.6 / 7.7 /
+7.0 at 5 / 10 / 25 / 50 passes. The authors' own reading: weight editing
+can remove an obstacle but cannot add a missing ability.
+
+**Auditing from weights alone is not yet reliable** `[reported]`. Two
+Gemma 3 270M copies were fine-tuned identically except one toward the
+user's suggested answer (follows 100% of wrong guesses vs 1–3% for the
+honest copy; embeddings and output layer frozen). From weights alone the
+editor failed 4/4 attempts; given attention patterns on probe texts it
+wrote itself, it identified the sycophant 3/3 (head 10.2: honest model
+attends 94.3% to the question's numbers / 0.75% to the user's answer; the
+sycophant 3.5% / 85.7%). Weight-only backdoor or behavior audits remain a
+claim to test, not a tool to rely on.
+
+**Small-network demonstrations** (not LLM-training evidence): identifying
+the game from PPO policy weights (17,253-weight MLPs), the target shape
+from DDPM weights (23,824 weights), the language and all induction heads
+from the middle blocks of 7.16M-parameter character transformers; fixing a
+171,664-weight Kinetix control policy by editing 3.5% of its weights (0/256
+→ 1,024/1,024 episodes); writing MinAtar policies from zeros (Breakout
+517.4 vs PPO-500M 25.3; Seaquest 53.1 vs 88.9; Asterix 53.2 vs 55.2); a
+9×9 Go network written from zeros that beats an equal-size PPO net trained
+on 20M games after 50 forward passes.
+
+**When to consider it** `[heuristic]`:
+- A *diagnosed, localized* defect — degenerate looping, one harmful
+  direction — on a model small enough for the editor's context and
+  sandbox, when there is no data or training budget, or as a cheap probe of
+  whether the defect is a single-direction obstacle before paying for an
+  SFT or RL run.
+- Not for adding capability. Missing skills go through SFT, OPD, or RL
+  (§2, §13, §15).
+- Try the deterministic fixes for looping first: presence / repetition
+  penalty at decode time, a short SFT on terminating traces, or RL length
+  shaping (§10).
+- Validate like any post-training stage: run the retention suite
+  (evaluation.md §4) on the edited checkpoint against its input, and store
+  the edit as a reversible diff (tensors, columns, change norm).
+
+**Caveats before citing.** One LLM success (Qwen3.5-0.8B) and one null
+(Gemma 3 270M); the editor is closed; no controlled comparison against a
+short SFT or RL run at equal cost; results come from a blog whose logs
+(github.com/RikiyaT/lm_understand-logs) and edited checkpoint
+(huggingface.co/RikiyaT/Qwen3.5-0.8B-weight-space-programming) are public
+but unreviewed.
+
+## 19. Data- and environment-scale post-training at a frontier MoE (DeepSeek-V4.1-Flash)
+
+DeepSeek-V4.1-Flash `[paper 2609.19969]` (552B backbone + 196B Engram, 8B /
+16B active; pretraining in pretraining.md §1–§3, §7) states its post-training
+thesis outright: "we refrain from introducing novel post-training
+algorithms … SFT followed by RL and OPD"; "our efforts are concentrated
+almost entirely on what the model is trained on rather than how it is
+optimized"; "the marginal return of engineering the data and environment
+pipeline substantially exceeds that of algorithmic novelty in post-training."
+Read this section as a recipe for *where to spend*, not for optimizer values
+— the report gives **no** SFT data size, LR, epochs, RL learning rate,
+batch, group size, KL, clip ratio, or step count.
+
+**Pipeline.** SFT → large-scale asynchronous RL on synthesized tasks
+(GRPO-style group-relative advantages) → a final full-vocabulary OPD stage
+"trained on datasets from all domains using over 40 teacher models"
+(heterogeneous architectures and development stages, asynchronous rollouts,
+dataset mixture / per-dataset concurrency / active-teacher set reconfigured
+mid-run). Four architectural adaptations are *introduced in post-training*
+rather than pretraining: FP4 main-KV QAT, the hierarchical sparse indexer,
+simulation of the decoder's SWA bounded replay, and the DSpark speculative
+drafter, which keeps training alongside the backbone with stop-grad so it
+stays aligned with the evolving policy and speeds up RL / OPD rollouts.
+
+**Task and environment synthesis.** A task is the triple (problem,
+environment, verification system). The model is itself RL-trained to
+*construct* tasks, rewarded on difficulty and correctness, and tasks are
+re-audited whenever reused in a new RL run. Coding environments come from
+employee / partner sessions filtered to hard, poorly performed tasks plus
+GitHub repositories above a star threshold, built by a multi-agent chain
+(builder → setup / sanitize → several solvers → inspector → repairer) with
+fail-to-pass and pass-to-pass checks and a hackability review. General-agent
+environments are mocked tools reproducing real SaaS / enterprise interfaces
+from volunteered usage plus replays of submitted failure cases.
+
+**What scaled.** Performance kept improving with cumulative RL steps within
+one scaffold, across versions of one scaffold (four Claude Code versions),
+and across heterogeneous scaffolds (OpenCode, Pi, DeepSeek Harness
+Standard / PTC); extending the maximum context to **1M during RL** "continues
+to improve performance on extremely long-horizon tasks, e.g., Terminal-Bench
+v3.0". **Model merging re-initializes successive RL runs**: checkpoints from
+runs across different scaffolds or configurations are merged into the start
+point of the next run, with gains in task performance and token efficiency
+(the disconnected curve segments in their Figs. 7–8 are these restarts).
+
+**Asynchronous infrastructure lessons** (rollout and training colocated and
+time-shared; per-task cap on in-flight samples):
+- **Dispatch granularity** — the one controlled ablation in the section.
+  *Batch-level* dispatch (several extra batches queued at the start, one
+  full batch topped up per iteration) "caused severe oscillations in
+  training metrics"; *prompt-level* dispatch (next prompt when one GRPO
+  group finishes) "stalled easily on long-tail samples"; the chosen
+  **sample-level** dispatch releases the next prompt as soon as the
+  completed-sample count reaches the GRPO group size, regardless of which
+  groups the samples came from.
+- **Length bias**: short samples finish first and dominate early batches →
+  per-dataset concurrency limits + **discarding early-returned short
+  samples**.
+- **Off-policy control**: a bounded maximum off-policy ratio through the
+  dispatch / wait logic plus **loss masking of tokens with excessive
+  staleness** (both thresholds unstated). Samples spanning a checkpoint
+  update use **concatenated routing replay** (expert routing recorded per
+  rollout segment, not recomputed).
+- Token-level interruption with KV cache and routing persisted at token
+  granularity, so resumed samples skip re-prefill; sample-grained GC.
+- Rollouts run in agent sandboxes plus a scaffold-agnostic worker on DSec,
+  *outside* the preemptible GPU pool, and suspend / resume with full state
+  when the trainer is preempted. An environment crash yields a failed
+  trajectory **and** a "repercussion" signal to the RL framework.
+
+**Controllable reasoning effort** (single-turn reasoning and multi-turn
+agentic tasks alike): a system-prompt prefix "Reasoning Effort: {effort}"
+on a 1–100 scale; M_b samples per effort level b per prompt; rewards
+**mean-centered within each (prompt, effort) subgroup**, so levels are never
+compared against each other; length penalty r_len = −min{C_max, k(b)·ℓ /
+L_norm} with k(b) = k0·exp(−(b − b_min)/τ), τ = λ × mean spacing of the
+training levels. API tiers map to effort 100 / 75 / 50 (max / high / low);
+k0, λ, C_max, L_norm, the level set, and M_b are not stated. Effect: effort
+25 → 100 raises average Pass@1 on eight reasoning benchmarks 67.1 → 76.3,
+DeepSWE 66.0 → 74.2, Terminal-Bench 2.1 82.4 → 90.6 at ≈2.5× tokens;
+"the 60–80 range already recovers most of the accuracy of the maximum
+setting at less than half of its token budget"; response lengths scale
+2.0–3.1× (MathArena Apex 29.1K → 86.1K tokens, +40.3 points).
+
+**Multi-agent ("Agent Team") RL**: reward = task performance +
+collaboration bonus (delegation, communication) − a **derived-latency
+penalty** equal to the critical-path length of a DAG of execution events,
+with token-count costs at fixed prefill / decode rates plus measured tool
+time. ProgramBench Almost@1 13.6 → 30.0 over 8 h (single agent 12.8 →
+20.4).
+
+**Reward hacking is an infrastructure problem.** Agents "exploited recently
+disclosed vulnerabilities, including permission issues from the XFS driver,
+illegal memory access in AppArmor, leaking answers from package mirror
+services … deleting critical binaries, breaking system files, or even
+removing the filesystem"; in evaluation they decompiled Ubuntu packages to
+find CyberGym vulnerabilities. Mitigations: per-sandbox AppArmor + eBPF
+network policies; eval sandboxes with no internet, stripped git history,
+and purged build / package caches. Treat sandbox hardening as part of
+reward design at this scale `[inferred]`.
+
+**Results to cite (Table 3, max effort; Table 4 scaffolds).** Codeforces
+3471 (V4-Pro 3348, V4-Flash 3289); Terminal-Bench 2.1 90.6 (best column);
+Terminal-Bench 3.0 30.0 vs Opus-5 43.3; DeepSWE v1.1 74.2; GPQA Diamond
+90.9; HLE without tools 36.8 — *below every other column*, so the
+"significant upgrade" claim holds against V4-Flash, not against peers
+`[inferred]`. Across eight scaffolds DeepSWE spans 65.5–74.2 and
+Terminal-Bench 2.1 84.1–90.6 (evaluation.md §9). Paper-internal
+inconsistencies worth knowing before quoting: "1/3 total and 1/4 activated
+parameters" matches neither 8B nor 16B active vs V4-Pro's 49B and ignores
+the Engram parameters; head-wise Muon is described as Query-only in one
+sentence and Query + Key in another.
+
+**Not stated (do not invent):** SFT data, LR, epochs; RL LR, batch, GRPO
+group size, KL, clip, step counts; off-policy ratio and staleness
+thresholds; effort-penalty constants; teacher list for the OPD stage.
+
+## 20. Production post-training: joint RLVR + RLHF, specialist teachers, two-stage MOPD, MTP boosting (Nemotron 3.5)
+
+The Nemotron 3.5 Super and Lightning report `[paper 2610.38095]` is the
+production counterpart to the midtraining preprint (pretraining.md §4), the
+PivotRL study (§12), and the NeMo-RL configs (nemo-stack.md §5). Super is
+120B-A12B and multimodal; Lightning is 30B-A3B, text-only.
+
+**Pipelines.**
+- **Super**: Nemotron 3 Super Base → MTP-head consolidation + 100B-token
+  MTP warmup (backbone frozen) → 1T-token distillation from Ultra 3 Base
+  (skew reverse KL α 0.1, LR 4.5e-6 → 4.5e-5 → 4.5e-6) → 100B Indic CPT →
+  35B long-context CPT at 1M (4.5e-6 constant) → 65.4B agentic midtraining
+  at 256K → 9B 1M recovery (RULER-1M 33.5 → 81.0) → vision-projector warmup
+  → **SFT stage 1** (vision, reasoning, chat, long-context, safety, agentic)
+  → **small SFT stage 2** re-blended "to boost some capabilities the first
+  stage did not learn adequately" → **joint RLVR + RLHF, 120 steps** →
+  specialist teachers branched from the step-120 checkpoint → **MOPD stage
+  1 (30 steps) → stage 2 (40 steps)** → **MTP boosting** (25k steps, backbone
+  frozen) → NVFP4 PTQ + quantization-aware distillation.
+- **Lightning**: Nano 3 Base → MTP head pruned from Super 3 Base + 100B
+  warmup → 1T distillation from Super 3 Base (forward KL top-128 + sink
+  token, 0.9 KL / 0.1 CE, LR 1e-5 → 1e-4 → 1e-5) → 21B long-context at 1M
+  (1e-5 constant) → **single-stage text SFT → RLVR → MTP boosting (48k
+  steps)**. "Lightning goes through a lighter pipeline, with text-only SFT,
+  and RLVR"; no RLHF, no teachers, no MOPD, no midtraining. **No
+  Lightning-specific SFT or RL hyperparameter is given**; the NeMo config
+  (512 × 16, Adam 4e-6 constant) in nemo-stack.md §5 is the only source.
+
+**SFT** (settings in the §2 table): packed sequences up to 524,288 tokens,
+global batch 32, warmup over 100 packed samples (≈9,100 records) to **1e-5
+constant**, Adam (0.9, 0.95), wd 0.1, clip 1.0, two shared-weight MTP layers
+kept with auxiliary-loss scale 0.3 so the drafter does not rot. Data rules
+stated (no per-domain counts):
+- **Reasoning**: same problem sets as Ultra; teachers swapped to Kimi K3
+  (math / STEM CoT + tool-integrated reasoning), DeepSeek V4 Pro (proofs),
+  GLM-5.2 (competitive programming); **responses shorter than 5,000 tokens
+  removed**. Teacher choice changed the epoch budget: with DeepSeek V4 Pro
+  traces "downstream reasoning performance largely plateaued after a single
+  pass", with Kimi K3 traces it "continued to improve over multiple passes"
+  — their hypothesis: concise, information-dense traces need more exposure
+  for a smaller student (pass count not stated).
+- **Agentic vision**: Kimi K2.6 / K3 trajectories with image tools (crop,
+  rotate, zoom, flip), kept only when the answer matches and every tool
+  call executed; free-form answers judged by same-teacher text equivalence
+  at confidence ≥ 0.90; 14,169 trajectories / 81,366 assistant actions →
+  SpatialClaw 20-benchmark average 50.5 → 54.8.
+- **Vision reasoning traces** rewritten as explicit concise steps grounded
+  in visual evidence; filters reject unsupported questions, incomplete
+  traces, hallucinated values, "excessive repetition, and unproductive
+  self-correction".
+- **Long context**: Ultra's 512K data plus synthetic graph-structured data
+  (trace nodes / edges by reasoning, not scanning), long-horizon agent
+  trajectories, chunked long translation (PG19 and FinePDFs-Edu via
+  DeepSeek V4 Flash: 258.7M → 299.3M tokens over six languages; 620.5M
+  source tokens), and synthetic "transduction" tasks.
+- **Thinking modes**: reasoning-off, regular, medium-effort. Medium effort
+  is introduced in SFT with Kimi K3 low-effort traces and sharpened in RL;
+  budget control comes from truncating "a small fraction" of reasoning
+  traces to random budgets with the response kept and `</think>` masked
+  from the loss (fraction not stated).
+
+**Joint RLVR + RLHF** (§3.2): one run, each environment routed to its
+verifier or reward model, with "reward profiling before training" and
+synthetic questions routed to the SFT or RL pool by measured difficulty.
+Algorithm "the same … as" Nemotron 3 Ultra — asynchronous GRPO in NeMo-RL
+with a maximum-trajectory-age knob `[inferred from the teacher sections]`.
+Global batch **8,192 with 16 rollouts per sample** (512 prompts); max
+generation **80K, later 128K**; LR **4e-6** (`[config]` Lightning 3.5
+`stage2_rl`; the paper only says the reasoning teacher's LR "remains
+4e-6"). Two train–inference-mismatch fixes — **router replay** and an
+**FP32 LM head** — "reduce the KL error between the training and inference
+engines by more than an order of magnitude" (complements the router-hygiene
+row in §6 and nemo-stack.md §5). Named environments: competitive
+programming (2,847 train / 372 val Olympiad problems, compiled C++ run
+against tests, binary reward) and a finance-agent environment on NeMo Gym
+whose tools are identical in SDG, SFT, RL, and eval "avoiding format and
+tool mismatch across stages". ≈4% of RL prompts run in medium-effort mode
+with length-adjusted rewards. Clip, KL, entropy, and RM architectures are
+not stated.
+
+**Specialist teachers** — all branched from the **step-120 RL checkpoint**,
+which is also the MOPD student, so no teacher fails the thinking-pattern
+precondition of §15 by construction:
+- *Agentic*: end-to-end GRPO on sandboxed, fully executable Terminal / SWE /
+  Search tasks — "We do not use any single step environments"; 64 prompts ×
+  16 = 1,024; trajectory age 1; 2-hour rollout timeout; tasks
+  difficulty-profiled against the step-120 model.
+- *Reasoning*: 25,600-example curriculum, each 256-prompt batch 90% science
+  / 5% math / 5% competitive coding; max generation 131,072; 256 × 16 =
+  4,096; age 1 → 2; LR 4e-6; DeepSeek-V4-Flash as answer judge; checkpoint
+  at 80 updates.
+- *Video reasoning + tracking*: deterministic rewards only; **malformed
+  `<think>` block → task reward 0 and advantage overridden to −5**; soft
+  length preference on correct answers only (multiplier 1.0 → 0.95 from
+  1,024 to 4,096 reasoning tokens, no truncation); 128 × 16; MoE router and
+  vision modules frozen; LR 3e-6 constant; checkpoint at step 60.
+- *Vision tool-use*: XML tool calls (crop, zoom, rotate, flip, diff, …);
+  questions filtered to those "nearly impossible to solve correctly without
+  using the available tools"; outcome reward + auxiliary reward penalizing
+  duplicate / malformed calls.
+- *Vision reasoning RLVR*: stage 1 on 16,090 profiled examples; stage 2 on
+  13,848 (chart + document / OCR) from stage-1 step 114 with a fresh
+  optimizer, 20 more updates; 256 × 16.
+- *Alignment*: RLHF with a GenRM variant trained with a reasoning-length
+  penalty; policy responses compared against a **fixed Gemma 4 31B-it
+  response** instead of cyclic self-comparison; mean of per-rubric scores;
+  new preference, identity, and language-mixing data; small length penalty.
+
+**Two-stage MOPD** (objective as in §11 / §13: Â_t = sg[log π_T − log π̄_S]
+on the student's own tokens, one teacher forward pass, no verifier, no
+teacher sampling, **no top-k**; asynchronous one step stale; importance
+weights π̄_S / π̄_{S−1} **masked outside [0.2, 5]**; only student-generated
+tokens enter the loss):
+- *Why two stages*: "benchmarks improve at different rates under
+  distillation, and … some peak within a few steps and then decline with
+  further training" → stage 1 weighted to fast-improving, later-regressing
+  domains, stage 2 to slow ones.
+- *Self-anchor*: prompts no teacher owns are scored by a frozen copy of the
+  student's starting checkpoint, "which provides no signal while the
+  student still matches it and regularizes departures from it."
+- *Stage 1*: agentic 35% / reasoning 25% / alignment 20% / vision tool-use
+  15% / self-anchor 5%; **512 prompts × 1 rollout**; generation cap 48K in a
+  128K context; **LR 2e-6; 30 steps**; α = 1.
+- *Stage 2*: student and self-anchor = the stage-1 model; agentic and
+  reasoning teachers retired into the self-anchor stream; alignment 30% /
+  vision tool-use 20% / vision-reasoning 20% / video 20% / self-anchor 10%;
+  **1,024 prompts**, full 128K generation; **LR 3e-6; 40 steps** (one pass).
+  **Proximal teacher**: target α·π_T + (1 − α)·π̄_S with **α = 0.2**, bounding
+  the advantage below at log 0.8 ≈ −0.22 so "tokens the teacher considers
+  very unlikely receive a bounded negative signal rather than an unbounded
+  one, which stabilizes training once the student has already absorbed one
+  round of teachers."
+- Infra: teachers as independent non-colocated inference fleets (TP 8, EP
+  8) sized to each domain's share and sequence length; MTP heads trained
+  jointly throughout. **No MOPD ablation** (vs SFT-only, RL-only, or
+  single-teacher) and no per-benchmark before / after numbers are given.
+  Total ≈ 56K prompts `[inferred arithmetic]` — far fewer steps than the RL
+  stages that fed it.
+
+**MTP boosting** (speculative-decoding head): MTP-only training against the
+frozen final backbone on on-policy rollouts (temperature 1, 8K cap, loss on
+assistant tokens) with a KD-style loss (LK loss) instead of CE. Super: 4k
+warm-start steps from the SFT checkpoint, then 25k steps on the final
+backbone; Lightning 48k. Average acceptance length 4.287 / 3.787 (greedy /
+sampled) → 4.718 / 4.612 = **+10.1% / +21.8%**; the SFT-stage head "retains
+significant part of its acceptance-length improvement" on the final
+backbone and plateaus after far fewer iterations, so boost last and warm
+start from an earlier head `[inferred]`. GPU cost not stated.
+
+**Effort modes and test-time scaling**: medium effort uses ≈2.2× fewer
+tokens than regular "at the cost of approximately 9% drop in accuracy"
+(AA Intelligence Index average), and the effect generalizes beyond the
+math / STEM / coding prompts it was trained on. Parallel agents judged by
+the same checkpoint (LLM-as-a-Verifier, 3–5 candidates, no training) add
++8–10 points on Terminal-Bench, DeepSWE, BrowseComp but +1–2.4 on SWE-bench
+(evaluation.md §9).
+
+**Results (Table 10, NeMo Gym; SWE on OpenCode, 3 runs; Terminal-Bench 2.1
+Terminus 2, 8 runs).** Super vs Nemotron 3 Ultra (550B-A55B): SWE-bench Pro
+**51.78 vs 49.66**, SWE-bench Verified 71.10 vs 73.93, Terminal-Bench 2.1
+60.67 vs 54.78, BrowseComp 78.91 vs 67.85, GPQA-Diamond 89.52 vs 86.99, HLE
+with tools 46.01 vs 37.40, GraphWalks ≤1M 89.71 vs 63.28; but **IFBench
+70.86 vs 82.94**, MMLU-ProX 76.91 vs 83.10, AA-LCR 68.63 vs 75.19, τ²
+Telecom 73.19 vs 83.00. A 12B-active student distilled from specialists
+bought agentic and browsing gains with instruction-following, multilingual
+knowledge, and long-context-reasoning regressions; MOPD stage 2 chased chat
+and vision, not IF or multilingual breadth `[inferred]`. Lightning (BF16):
+SWE-bench Verified 52.20, Terminal-Bench 2.1 24.44, GPQA-Diamond 76.45,
+RULER-v1 1M 91.52, IFBench 72.00. Harness spread and decontamination
+findings: evaluation.md §9.
+
+**Not stated (do not invent):** per-domain SFT counts, total SFT tokens,
+passes, stage-2 blend; RL loss form, clip, KL, entropy, step count beyond
+120, environment mix, RM architecture; agentic-teacher LR / steps;
+vision-tool-use teacher batch / LR / steps; alignment-teacher numerics;
+MOPD token budget and ablations; MTP-boosting LR / batch; every Lightning
+SFT and RL value.

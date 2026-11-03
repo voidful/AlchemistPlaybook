@@ -5,6 +5,49 @@ listed separately in each entry. The version here must match
 `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`
 (locked by `tests/test_doc_consistency.py`).
 
+## 1.5.0 — DeepSeek-V4.1-Flash, Nemotron 3.5 post-training, weight-space programming
+
+Knowledge:
+
+- Add DeepSeek-V4.1-Flash (arXiv 2609.19969). `pretraining.md` §1 gains the
+  run row (45T multimodal tokens, fixed 100.6M batch, 64K sparse attention
+  from scratch, 1M at 34T), §2 the constant → cosine → constant-tail
+  schedule, §3 the no-ramp counter-example, §7 the Muon-era multimodal MoE
+  defaults (per-modality balance biases, optimizer-aware vision tower,
+  structure deferred to post-training). `stability.md` §3/§5: head-wise Muon
+  with the 0.18 RMS-matched learning rate, AdamW ε 1e-20 on the residual
+  group, Sinkhorn-balanced momentum for embeddings and head.
+  `post-training.md` §19: data- and environment-scale post-training —
+  sample-level asynchronous dispatch (with the batch-level and prompt-level
+  failure modes), model-merge re-initialization between RL runs,
+  effort-conditioned length control with subgroup-normalized rewards,
+  over-40-teacher full-vocabulary OPD, sandbox hardening after reward
+  hacking.
+- Add the Nemotron 3.5 Super and Lightning report (arXiv 2610.38095) as the
+  production post-training recipe. `post-training.md` §20: the Super and
+  Lightning pipelines, production SFT settings (1e-5 constant, 524,288-token
+  packing, GBS 32, MTP auxiliary loss kept on), joint RLVR + RLHF with
+  router replay and an FP32 LM head, specialist teachers branched from one
+  RL checkpoint, two-stage MOPD with self-anchor and proximal teacher, MTP
+  boosting, effort modes, and what the report leaves unstated. The
+  midtraining bibliography row gains the report's restated stage and the
+  Lightning exception.
+- Add the Weight-Space Programming blog (MIT CSAIL, 2026-11-02) as a
+  `[reported]` technique: `post-training.md` §18 (gradient-free LLM weight
+  editing — the Qwen3.5-0.8B looping fix and the Gemma 3 270M null), one
+  chooser row, and a diagnostics row for looping base models.
+- `evaluation.md` §9: harness / effort / token-budget reporting rule,
+  retrieval-plus-judge decontamination, and separating parallel-agent
+  self-verification from pass@1. `diagnostics.md`: async-RL dispatch rows,
+  multi-teacher OPD regression row, sandbox reward-hacking row, and the
+  router-replay / FP32-head fix on the MoE RL row.
+
+Packaging:
+
+- Routing row for `post-training.md` names weight editing; dashboard DATA
+  block (sources, routing, LR ladder anchor, date) updated; archive rebuilt;
+  version 1.5.0 in both plugin manifests.
+
 ## 1.4.0 — NVIDIA NeMo stack as the default implementation route
 
 Skill behavior:

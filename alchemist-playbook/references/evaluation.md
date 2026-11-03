@@ -365,3 +365,27 @@ Honesty rules specific to evaluation:
   largest where the base was weakest — sweep several harnesses when the
   model will be used in many, and never compare numbers across harnesses
   `[paper 2610.22019]`.
+- **Report harness, effort level, and token budget with every agentic
+  number.** Nemotron 3.5 Super: SWE-bench Pro 51.78 (OpenCode) vs 49.45
+  (Claude Code); Terminal-Bench 2.1 61.80 (Codex) vs 60.67 (Terminus 2) —
+  "the ordering of harnesses differs between benchmarks" `[paper
+  2610.38095]`. DeepSeek-V4.1-Flash at max effort: DeepSWE 65.5–74.2 across
+  eight scaffolds; effort 25 → 100 moves Terminal-Bench 2.1 82.4 → 90.6 at
+  ≈2.5× tokens, and effort 60–80 "already recovers most of the accuracy of
+  the maximum setting at less than half of its token budget" `[paper
+  2609.19969]`. A score without those three settings is not comparable.
+- **Decontaminate with retrieval + judge, not n-grams alone.** Nemotron
+  3.5's pipeline (8/13-gram overlap + embedding similarity → LLM judge)
+  removed 20,671 post-training samples (≈0.09%) matching 6.0% of questions
+  across 22 of 30 benchmarks; on synthetic contaminations n-gram matching
+  alone recovered ≈26%, the judge 79–88% `[paper 2610.38095]`. Agentic RL
+  prompt pools are a contamination vector (Terminal-Bench tasks found nearly
+  verbatim inside them), and contamination corrupts checkpoint selection,
+  not just the headline score.
+- **Parallel agents + self-verification is a test-time lever — report it
+  apart from pass@1.** 3–5 candidates judged by the same checkpoint
+  (LLM-as-a-Verifier) added +9.2 Terminal-Bench 2.1, +9.9 DeepSWE, +8.3
+  BrowseComp but only +1.1–2.4 on SWE-bench variants `[paper 2610.38095]`;
+  DeepSeek-V4.1-Flash's multi-agent mode moved ProgramBench 13.6 → 30.0 over
+  8 h vs 12.8 → 20.4 single-agent `[paper 2609.19969]`. Never mix
+  single-sample and best-of-N numbers in one table.

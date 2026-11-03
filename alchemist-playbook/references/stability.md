@@ -45,7 +45,9 @@ When a user reports a spike or NaN, walk this order:
 - **β₂ = 0.95** (from 0.999). Long second-moment memory is the spike
   amplifier at scale. LLaMA, OLMo, DeepSeek all ship 0.95 `[paper/config]`.
 - **ε = 1e-8** (from 1e-5). OLMo 2 found large ε distorts updates;
-  config-verified `[config]`.
+  config-verified `[config]`. DeepSeek-V4.1-Flash runs its residual AdamW
+  group (norms, non-matrix params) at **ε = 1e-20** `[paper 2609.19969]` —
+  the rule is "small enough not to bias updates", not one specific decade.
 - **Global grad clip 1.0** — universal. If clip events are frequent
   (>~1% of steps) the LR is too high; clipping is a seatbelt, not a brake
   `[heuristic]`.
@@ -100,6 +102,19 @@ When a user reports a spike or NaN, walk this order:
   pretrain **without any clipping strategy**. Contrast with K2 above: both
   are trillion-scale Muon+MLA runs; K2 bolted on QK-Clip (τ=100), GLM-5
   restructured the orthogonalization so no clip was needed.
+- **Head-wise Muon with an RMS-matched LR** (DeepSeek-V4.1-Flash `[paper
+  2609.19969]`): Muon (Nesterov momentum 0.95, decoupled wd 0.1) on every
+  linear matrix with the update RMS rescaled to **0.18** so the AdamW
+  learning rate (2.6e-4) is reused as-is ("close to the factor 0.2 used in
+  Moonlight"); Q/K projections orthogonalized **per head** (the same per-head
+  logic as GLM-5's Muon Split; the paper also cites Kimi-K3) — "head-wise
+  Muon outperforms vanilla Muon". AdamW (0.9, 0.95, ε 1e-20, wd 0.1) only
+  for RMSNorm weights and other non-matrix parameters. Embeddings, output
+  head, and Engram tables use a **Sinkhorn-balanced momentum update** (K = 11
+  alternating row/column normalizations, τ = 1e-3 row mask, no weight decay,
+  Nesterov, same 0.95 momentum and 0.18 RMS): one momentum buffer,
+  "empirically outperforming Adam". Outcome: 45T tokens "with no
+  instability"; gradient clipping is never mentioned in the report.
 - Guidance: for AdamW users with logit-growth symptoms, QK-norm (§4) is the
   established fix; QK-Clip is the Muon-ecosystem equivalent. Do not switch
   optimizer families mid-run.

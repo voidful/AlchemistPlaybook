@@ -97,7 +97,7 @@ checklist. Use multiple routes when the problem crosses topics.
 | --- | --- |
 | Text-LLM starting config, consensus baseline, peak LR by size, cross-stage LR comparison | `references/text-llm-baselines.md` |
 | Pretraining, cosine/WSD, batch ramp, data mixes, midtraining/annealing (incl. 256K agentic midtraining), distillation, curriculum, edge architectures | `references/pretraining.md` |
-| SFT, DPO, SimPO, ORPO, KTO, PPO, GRPO, RLVR, reward models, model merging, reasoning-data curation | `references/post-training.md` |
+| SFT, DPO, SimPO, ORPO, KTO, PPO, GRPO, RLVR, reward models, model merging, weight editing, reasoning-data curation | `references/post-training.md` |
 | Loss spikes, NaN, divergence, grad norms, precision, QK-norm, z-loss, MuonClip | `references/stability.md` |
 | LoRA, QLoRA, low-budget fine-tuning | `references/peft.md` |
 | ASR, speech translation, speech SSL, Whisper/OWSM, ESPnet | `references/speech.md` |
