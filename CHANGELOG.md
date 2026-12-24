@@ -5,6 +5,29 @@ listed separately in each entry. The version here must match
 `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`
 (locked by `tests/test_doc_consistency.py`).
 
+## 1.8.2 — Catalyzed finetuning: official code, published scores, and the λ warning
+
+Knowledge:
+
+- Corrects 1.8.0. `continual-learning.md` §3 said that no code release and no
+  numeric table were found. Both exist: `ChenWu98/catalyzed-finetuning`
+  (Apache-2.0, read at commit f5ca54e) holds the reference implementation and
+  `results/main.csv` with every published point.
+- §3 now gives the best published score per task and method at no AIME loss,
+  the released single-run defaults (task LR, λ), and the training and
+  evaluation settings read from the scripts.
+- §3 warns that large λ collapses with strong donors (alignment with the
+  FineWeb-Edu donor at 1e-3: zero on both metrics at λ ≥ 0.75), and that the
+  catalyzed model keeps less AIME than plain SFT at λ = 1 on the 1.7B tasks.
+- §3 limits: one fixed training seed per task; AIME can end above the
+  original model with no analysis in the paper; the configuration
+  "fine-tune from A, then subtract the donor" was not run.
+
+Packaging:
+
+- Bibliography row and dashboard entry now cite the pinned repository;
+  archive rebuilt; version 1.8.2.
+
 ## 1.8.1 — LLM-authored weight edits and LLM-driven merging: limits and reliability
 
 Knowledge:

@@ -124,8 +124,11 @@ option must beat.
 
 ## 3. Catalyzed finetuning: learn on a simulated pretrained copy, transplant the update
 
-Wu, Chavan, Raghunathan `[paper 2612.34081 v1, 2026-12-21]`. No code
-release was found in the paper.
+Wu, Chavan, Raghunathan `[paper 2612.34081 v1, 2026-12-21]`. Official code
+and every published score: `ChenWu98/catalyzed-finetuning` (Apache-2.0),
+read at commit `f5ca54e` (2026-12-23). In this section `[config]` means a
+value read from `scripts/train.py`, `scripts/run.py`, `scripts/evaluate.py`,
+or `results/main.csv` at that commit.
 
 ```
 B = briefly finetune A on general pretraining text      # simulated "pretrained" donor
@@ -142,7 +145,7 @@ proof writing grafting even lost AIME accuracy and fell behind SFT + merging.
 Catalyzed finetuning also needs no base checkpoint, which many open-weight
 releases omit `[paper §2.1, §3.3]`.
 
-**Recipe** `[paper §3.2, App. B]` (full finetuning, no LoRA variant tested):
+**Recipe** `[paper §3.2, App. B; config]` (full finetuning, no LoRA variant tested):
 
 | Knob | A → B (pretraining text) | B → C (new task) |
 | --- | --- | --- |
@@ -153,6 +156,20 @@ releases omit `[paper §2.1, §3.3]`.
 | Schedule | 45-update linear warmup → constant | cosine, warmup ratio 0.1 (reasoning) / 0.04 (alignment) |
 | Epochs | — | 5 (reasoning) / 1 (alignment, ≈40K documents) |
 | λ | — | evaluate every checkpoint at {0.25, 0.5, 0.75, 1} |
+
+Released settings `[config]`:
+- Single-run defaults (task LR, λ) in `scripts/run.py`: proofs (3e-5, 0.75),
+  alignment (1e-5, 0.25), hard math (5e-5, 0.5), science (5e-5, 0.5).
+- `scripts/run.py` starts `scripts/train.py` with FSDP on eight GPUs by
+  default (`--gpus` 1, 2, 4, or 8; the count must divide the global batch).
+  It keeps fp32 master weights, runs bf16 mixed precision, and uses gradient
+  checkpointing. Each task has one fixed seed. The data order is seeded per
+  epoch, so the run from A and the run from B see the same batches.
+- `scripts/evaluate.py`: temperature 1.0 and top-p 1.0 (alignment: 0.6, 0.95,
+  top-k 20); up to 32,768 new tokens for math and science, 8,192 for
+  alignment.
+- Proof and alignment grading calls a paid judge API, and the prepared data
+  needs a Hugging Face login `[reported: repository README]`.
 
 **The donor LR is the main knob: it sets how much of A the donor gives up.**
 
@@ -171,7 +188,44 @@ sweep: {1e-6, 1e-5, 1e-4}, starting low when the new task reuses A's skills
 baseline per task with no AIME loss, against SFT + merging, replay (4–16
 math examples per step), KL to A (weight 0.1 or 1), and grafting. The main
 advantage is *more learning* at equal retention, not only less forgetting.
-Results are given as frontiers; the visible text holds no numeric table.
+
+Every published point for SFT + merging, grafting, and both donors is in
+`results/main.csv` (180 rows; the replay and KL baselines are not in the
+file). Best task score among the points whose AIME is at least that of A
+`[config]`:
+
+| Task (model) | A: AIME / task | SFT + merging | Grafting | Catalyzed, FineWeb-Edu | Catalyzed, DCLM |
+| --- | --- | --- | --- | --- | --- |
+| Proofs (4B) | 75.4 / 16.0 | 24.4 (λ 0.75) | none (AIME ≤ 68.3) | 31.8 (donor 1e-7, λ 0.75) | 31.3 (donor 3e-6, λ 0.5) |
+| Alignment (4B) | 71.7 / 69.8 | 70.1 (λ 0.5) | 71.8 (λ 0.25) | 82.6 (donor 1e-3, λ 0.25) | none (AIME ≤ 71.2, task 76.8 there) |
+| Hard math (1.7B) | 34.8 / 1.3 | none (AIME ≤ 31.0) | 5.1 (λ 0.5) | 7.0 (donor 5e-5, λ 0.5) | 6.6 (donor 5e-5, λ 0.5) |
+| Science (1.7B) | 33.3 / 83.0 | 85.4 (λ 0.5) | 87.8 (λ 0.75) | 89.8 (donor 5e-5, λ 0.5) | 89.7 (donor 5e-5, λ 0.5) |
+
+Read the table with its noise in mind. AIME 2025 has 30 problems. The CSV
+lists 8 or 16 attempts per problem, and the same Qwen3-1.7B scores 34.8 and
+33.3 in the hard-math and science blocks. The task sets are small as well:
+60 proofs × 3 attempts, 200 alignment scenarios × 3, 111 hard-math problems,
+200 science questions `[config; paper §3]`.
+
+**λ is the second knob, and λ = 1 is rarely safe** `[config]`:
+- Alignment, FineWeb-Edu donor at 1e-3: λ 0.25 gives AIME 66.2–72.9 and task
+  82.6–85.1; λ 0.5 gives AIME 17.1–49.6 and task 2.4–14.4; λ ≥ 0.75 gives 0
+  on both. DCLM donor at 5e-4: usable to λ 0.5 (AIME 37.9–65.4, task
+  78.1–82.2); at λ 1, AIME ≤ 8.8 and task ≈ 0.
+- Hard math and science, donor 5e-5: best at λ 0.5. At λ 1 the catalyzed
+  model keeps less AIME than plain SFT at λ 1 (7.5–15.4 against 14.6–25.0).
+- Proofs, donor 1e-7 or 3e-6: a mild loss at λ 1 (AIME 67.9–75.0).
+- Rule `[heuristic]`: the stronger the donor, the smaller the usable λ. Start
+  at 0.25 for a donor LR of 5e-4 or more, 0.5 near 5e-5, and 0.75 at 3e-6 or
+  less. These match the released defaults. Sweep λ downward before you judge
+  a donor.
+
+**AIME can end above A** `[config]`. On hard math, every catalyzed and
+grafted point at λ ≤ 0.5 scores above A (37.1–43.3 against 34.8), and every
+SFT point scores below (≤ 31.0). On science most catalyzed and grafted
+points do (catalyzed 30.4–41.7, grafting 34.6–40.4, against 33.3), while SFT
+stays at 31.2–36.2. The paper gives no analysis of this effect. It does not
+show that nothing else was lost: AIME is the only retention measure.
 
 **What the ablations rule out** `[paper §3.4–§4.2]`:
 - Norm-matched Gaussian noise and gradient-ascent unlearning are much worse
@@ -211,7 +265,13 @@ only** — instruction following, code, safety, and multilingual retention are
 untested. Models are Qwen3-1.7B and Qwen3-4B in thinking mode, post-trained
 heavily with RL. A model with SFT only, a larger model, MoE, LoRA, speech or
 multimodal models, and repeated transplants are all untested. No rule for
-choosing λ is given. v1 preprint.
+choosing λ or the donor LR is given beyond the per-task defaults. The
+released code trains each task with one fixed seed, so the scores carry no
+training-seed spread `[config]`. One configuration was not run: fine-tune
+directly from A and subtract the donor, A + λ(C_A − B), where C_A is A
+finetuned on the new task. Whether the donor must be the starting point of
+the task run is open `[paper: absent from the v1 text and appendices]`. v1
+preprint.
 
 ## 4. On-policy distillation and forgetting: what the controlled studies agree on
 
