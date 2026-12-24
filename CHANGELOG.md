@@ -5,6 +5,53 @@ listed separately in each entry. The version here must match
 `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`
 (locked by `tests/test_doc_consistency.py`).
 
+## 1.8.1 — LLM-authored weight edits and LLM-driven merging: limits and reliability
+
+Knowledge:
+
+- `continual-learning.md` §9: what LLM-authored edits do and do not do on
+  language models (format and termination repair, not a GRPO substitute;
+  AWE-bench repeat rates), closed-form composition of experts (SkillVec),
+  gated-neuron repair at scale (ModelRx), how little clever merge rules gain
+  on RL experts, why merge coefficients are better learned inside
+  distillation, and what exists for LLM-driven merging (LaMDAgent,
+  BrainSurgery). Corrects the 1.8.0 statement that no LLM-driven merging of
+  LLM experts was found: pipeline-level work exists; a weight-level
+  LLM-authored merge was not found. Two rows added to the §12 evidence map.
+- `post-training.md` §18: three follow-up bullets (repair vs new reasoning,
+  reliability, misuse and trust).
+
+Packaging:
+
+- 16 bibliography rows, all marked abstract only; dashboard DATA; archive
+  rebuilt; version 1.8.1.
+
+## 1.8.0 — Continual learning: add a capability without forgetting
+
+Knowledge:
+
+- New `references/continual-learning.md`. It explains forgetting as movement
+  along directions that old inputs use, gives a decision procedure, and
+  covers catalyzed finetuning (arXiv 2612.34081: recipe, donor-LR rule,
+  ablations, tested transplant code, limits), OPD and forgetting, RL experts →
+  OPD, SDFT, replay for sequential experts, conflicting teachers, what the
+  evidence says about tuning a few features, LLM-authored weight edits (GPT-6
+  Astra, Claude Opus), a combined pipeline, metrics, stop rules, and an
+  evidence map from an arXiv sweep of the last two years (2,089 papers found,
+  826 relevant by abstract).
+- `post-training.md`: MiniCPM5-2B in §13 (16 experts, full-vocabulary KL);
+  JustRL II config in §5; follow-up studies in §18 that narrow the
+  weight-space-programming claim; chooser row in §1; pointers in §8 and §15.
+- `diagnostics.md`: two rows (off-target drift after new-task SFT; two updates
+  that collide although old weights did not change). Pointers in `peft.md`
+  and `evaluation.md`.
+
+Packaging:
+
+- 47 bibliography rows with their read status (full text, extract, or
+  abstract only); routing row and trigger wording; dashboard DATA; eval case
+  13 defined, not executed; archive rebuilt; version 1.8.0.
+
 ## 1.7.0 — Nemotron-Cascade 2: Cascade RL stage order and the MOPD-vs-RL comparison
 
 Knowledge:

@@ -44,7 +44,8 @@ report, `[reported]` secondary source.
 | Sequential RL stages erode earlier capabilities | On-policy cross-stage distillation as the final stage (§11) | GLM-5 recovers SFT/Reasoning-RL/General-RL skills by distilling from each stage's checkpoint as teacher |
 | Have agent SFT trajectories but cannot afford full-trajectory RL; or agent SFT is tanking OOD ability | Turn-level local RL on the same trajectories (PivotRL, §12) | matches E2E-RL accuracy at 4× fewer rollout turns and removes SFT's OOD regression (NVIDIA/Nemotron-3) |
 | Several *domain-specialist agents* must become one model; mixed-domain SFT is regressing IF/general ability | Domain teachers → multi-teacher on-policy distillation (§13) | Agents-A1: OPD repaired the multi-domain-SFT regressions weight merging can't route around |
-| Small model must gain several RL-trained capabilities without forgetting | Parallel capability-specialist RL teachers → OPD back into one student (§13) | MiniCPM5-1B: +16 avg over SFT at 1B, teacher prompts reused as distillation data |
+| Small model must gain several RL-trained capabilities without forgetting | Parallel capability-specialist RL teachers → OPD back into one student (§13) | MiniCPM5-1B: +16 avg over SFT at 1B, teacher prompts reused as distillation data; MiniCPM5-2B repeats it with 16 experts |
+| An SFT or post-trained model must gain one or a few capabilities and keep everything else | Decision procedure in continual-learning.md §2: RL expert if the ability is latent, catalyzed finetuning or SDFT if it is missing, OPD to consolidate several | forgetting is off-target drift the new-task loss never sees; each method controls a different part of it |
 | Building the SFT *dataset* for a reasoning model | OpenThoughts rules (§16): top 1–2 question sources, LLM difficulty/length filters, ×16 teacher answers, skip answer verification | largest controlled data ablation (1000+ runs); SFT-only result beat RL-trained 7B peers |
 | Same instructions exist with several candidate responses (multiple datasets/teachers) | GRAPE (§16): keep the lowest-base-model-perplexity response, then plain SFT | beats picking the strongest teacher's answers on every base tried |
 | Picking (or debugging) an OPD teacher for a single student | Check the two preconditions first (§15) | Rethinking-OPD: pattern-mismatched or same-pipeline teachers fail even when they benchmark higher — OPD is reverse KL at *student-visited* states, so the teacher must differ there |
@@ -281,6 +282,33 @@ allocated to RL buy OOD (best OOD split in their sweep: 10K SFT / 90K RL)
 normalized reward over G samples per prompt. lr 1e-6, KL coef 0.04, G=64
 samples/question, max len 1024, batch 1024.
 
+**JustRL II — GRPO groups + a critic, 2B at 128K context** `[config —
+merak0514/JustRL-II @ 7581431, justrl2/configs/minicpm5-2b-math-128k.env +
+train.sh]`. This is the published RL recipe behind MiniCPM5-2B's experts
+(§13); the config covers the **math** case only.
+
+| Knob | Value |
+| --- | --- |
+| Batch | 60 prompts × 8 samples = 480; 120 prompts sampled, first 60 finished groups train |
+| Filter | drop groups with zero reward variance; unfinished rollouts carry over |
+| Length | response cap 126,976; context 131,072; temperature 1.0 |
+| Actor | Adam (0.9, 0.98), wd 0.1, LR 1e-6 constant; clip 0.2 / 0.28; KL 0; entropy 0 |
+| Critic | separate copy with a scalar head, LR 5e-6 (10-step warmup), value clip 0.2, **critic-only for the first 30 steps** |
+| Value-head init | weight 0, bias 0.52 = expected mean reward; re-applied after the checkpoint loads |
+| Advantage | GAE with γ = 1 and **length-adaptive λ_i = 0.5^(1/L_i)**; value target uses λ = 1; compute λ in fp32 |
+| Length penalty | DAPO soft penalty on the last 25,395 tokens; **excluded from the critic target** |
+| Mismatch | truncated importance sampling (IcePop) in [0.5, 5.0] |
+| Hardware | 16 nodes × 8 H100, half actor and half critic |
+
+Why a critic: a group-mean baseline gives every token of a very long answer
+the same credit. On the same data the critic-free run peaked at 74% AIME 2025
+near step 154 and then drifted; JustRL II reached 81% by step 334 from ≈61%
+`[reported — team blog]`. Data matter as much: ≈100K open math problems were
+audited and those the start checkpoint solves 8/8 removed, leaving 32,412
+`[reported — HF model card]`. With a fixed λ < 1 the final reward fades on
+long answers; the adaptive form keeps half of it at the first token at any
+length.
+
 **DeepSeek-R1** `[paper]`: R1-Zero = GRPO directly on the base model with
 rule-based rewards (answer correctness + format tags) — no neural RM, no
 SFT. R1 adds a small cold-start SFT, reasoning-RL, rejection-sampled SFT,
@@ -471,6 +499,11 @@ multi-teacher on-policy distillation with domain routing (§13, Agents-A1;
 merges checkpoints from parallel RL runs (different scaffolds or
 configurations) to *re-initialize* the next run — a third use of merging
 beyond souping and capability combination; details in §19.
+
+**Merging an update learned on a different start point**
+`[paper 2612.34081]`: catalyzed finetuning adds λ(C − B) to A, where B is A
+after a short pass on pretraining text. Recipe, code, and limits:
+continual-learning.md §3. LLM-authored merges: continual-learning.md §9.
 
 ## 9. The Spectrum-to-Signal Principle (SSP): SFT = diversity, RL = signal
 
@@ -786,6 +819,27 @@ AIME-2026 15.6→40.4, HMMT-Feb-26 11.9→25.8, LCB-v6 20.6→33.5, IFEval
 algorithm base and KL/clip coefficients, all LRs/batch sizes, teacher
 checkpoint selection — **do not invent them**.
 
+**MiniCPM5-2B: 16 experts, full-vocabulary KL** `[paper — HF model card +
+OpenBMB/MiniCPM README; no dedicated report]` (released 2026-09): 400B tokens
+of deep-thinking SFT → RL experts for math, code, agentic tasks, writing, and
+related domains, trained with JustRL II (§5) → OPD of **16 experts, 5 of them
+agentic**, into one model. Changes from the 1B recipe:
+
+- **Objective**: reverse KL over the **full vocabulary** at every response
+  position, used as the advantage in place of the verifier's. The 1B model
+  used the union of top-k sets.
+- **RL algorithm**: critic-equipped, against the 1B's minimalist recipe.
+- **Kept**: each expert's RL prompts are the distillation data.
+- **Effect over the SFT checkpoint**: +10.96 points on average for reasoning
+  and general benchmarks, +6.96 for agentic ones.
+- **Not stated**: OPD LR, batch, steps, and teacher shares; per-domain RL
+  settings; any ablation against merging or mixed RL; any retention
+  measurement.
+- The public JustRL-II code has an `on_policy_distillation` advantage
+  (miles/backends/training_utils/loss.py) that uses the sampled token's
+  teacher − student log-prob `[config]`. That is the §20–§21 form, **not** the
+  full-vocabulary loss the card describes.
+
 For *why* these OPD setups work — and what to check before copying one
 with a different teacher — see §15: both recipes' teachers (Agents-A1's
 domain branches, MiniCPM5's capability-RL runs) are branched from the
@@ -931,6 +985,10 @@ top-p 0.95, val max len 31,744.
   token-level supervision fades on long sequences — an open caveat for
   long-horizon agent OPD (Agents-A1 distills at 131K seq; whether the
   signal survives there is untested `[heuristic]`).
+
+**OPD and forgetting**: what controlled studies found about teacher choice,
+off-prompt transfer, sequential experts, and self-distillation is in
+continual-learning.md §4–§7.
 
 Honesty caveat: the paper reports results almost entirely in figures — no
 consolidated numeric results table — so benchmark deltas above are
@@ -1150,6 +1208,46 @@ from the middle blocks of 7.16M-parameter character transformers; fixing a
 9×9 Go network written from zeros that beats an equal-size PPO net trained
 on 20M games after 50 forward passes.
 
+**Follow-up studies (Nov–Dec 2026)** — they narrow the claim:
+- *Writes in-context learning into weights* `[paper 2611.26841]`: from 16
+  examples and 50 forward passes, four editors matched fine-tuning on six
+  short tasks at Qwen2.5-0.5B–7B while changing 0.002–0.9% of parameters
+  (finished runs). The edits often act as a few units keyed to the **prompt
+  format**, and they generalize poorly to new wordings.
+- *Changes how the model writes, not what it reads*
+  `[paper 2611.39858]` (Claude Opus 5.5 editing the Qwen3.5-0.8B
+  vision-language model): English OCR error fell by up to 46%, while math
+  accuracy went from 24.8% to 19.9% and 17.1% because the editor optimized
+  the token limit. Practice gains shrank on held-out data (+0.25 → +0.09).
+- *Critical re-test* `[paper 2612.07194]`: edits to early-stopped ResNets
+  mostly lowered accuracy, yet every final summary claimed improvement. A
+  simple batch-norm recalibration beat the editors. The authors also note
+  that the Qwen result above has no decoding-side anti-looping baseline.
+- *Format and termination repair, not new reasoning* (abstract level):
+  against GRPO under a matched protocol, edits improved 1 of 20 settings on
+  questions whose base answer already parsed, GRPO 12; the gains came from
+  rescaling one or two token embeddings (end of turn, answer tags), and
+  constrained decoding matched them `[paper 2612.25872]`. On the Qwen3.5-0.8B
+  edit above, turning thinking off recovered 93% of the reproduced gain
+  `[paper 2611.38097]`. A Claude Opus 5.5 replication reached MATH-500 6.7 →
+  51.4 / 55.2 / 58.1 at 10 / 25 / 50 passes, and every edit acted at the
+  output: final-norm scaling, a lower "Wait" logit, a higher `</think>` logit
+  `[paper 2611.20953]`.
+- *Reliability* (abstract level): on AWE-bench, 69 runs by twelve editor LLMs
+  on Qwen3.5-0.8B gave 10 that closed three quarters of the gap to a
+  reference edit, 4 that also passed every numeric gate, and 1 that passed
+  the strict audit `[paper 2612.06726]`. On OpenWSP the best agent scored
+  51.0 of 100 and the best open-weights agent 7.5 `[paper 2611.36676]`.
+- *Misuse and trust* (abstract level): an agent with weight access and no
+  training installed a knowing-misalignment behavior in all twelve searches
+  on Qwen2.5-Instruct 1.5B–7B, each with side effects on normal accuracy
+  `[paper 2612.15908]`. A patch confined to a published repair's coordinates
+  kept its benefit and added a trigger-conditioned marker (94.7% of triggered
+  inputs, none of 283 untriggered) `[paper 2611.38350]`. Treat a third-party
+  weight patch as untrusted code: audit behavior, not sparsity.
+- Two tasks in one model, forgetting, limits of LLM-authored edits, and
+  LLM-driven merging: continual-learning.md §9.
+
 **When to consider it** `[heuristic]`:
 - A *diagnosed, localized* defect — degenerate looping, one harmful
   direction — on a model small enough for the editor's context and
@@ -1159,13 +1257,14 @@ on 20M games after 50 forward passes.
 - Not for adding capability. Missing skills go through SFT, OPD, or RL
   (§2, §13, §15).
 - Try the deterministic fixes for looping first: presence / repetition
-  penalty at decode time, a short SFT on terminating traces, or RL length
+  penalty, thinking off, or constrained decoding at decode time, a short SFT on terminating traces, or RL length
   shaping (§10).
 - Validate like any post-training stage: run the retention suite
   (evaluation.md §4) on the edited checkpoint against its input, and store
   the edit as a reversible diff (tensors, columns, change norm).
 
-**Caveats before citing.** One LLM success (Qwen3.5-0.8B) and one null
+**Caveats before citing.** The blog expects small edits to avoid the
+forgetting that finetuning causes, but it did not test this. One LLM success (Qwen3.5-0.8B) and one null
 (Gemma 3 270M); the editor is closed; no controlled comparison against a
 short SFT or RL run at equal cost; results come from a blog whose logs
 (github.com/RikiyaT/lm_understand-logs) and edited checkpoint

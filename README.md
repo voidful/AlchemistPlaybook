@@ -56,6 +56,7 @@ Incomplete logs can still support a provisional diagnosis.
 | Recipe design | "Design a pretraining recipe for this model and token budget." | Sourced starting config, assumptions, pilot checks |
 | Run diagnosis | "Loss spikes after warmup. Inspect these curves and the optimizer config." | Ranked causes, relevant config changes, verification and rollback criteria |
 | Preference tuning | "Review the learning rate and beta for my DPO loss variant." | Objective-aware review with named source recipes |
+| Continual learning | "Strengthen math in my SFT model without losing instruction following." | Method choice with evidence, retention suite, stop rules |
 | Speech training | "My ASR model diverges during warmup. Review this ESPnet config." | Speech-specific diagnosis and recipe anchors |
 | Compute estimates | "Estimate GPU-hours from this model, dataset, and hardware budget." | Reproducible calculation with assumptions |
 | Stage evaluation | "Choose an evaluation suite for continued pretraining." | Monitoring, capability checks, and a separate release holdout |

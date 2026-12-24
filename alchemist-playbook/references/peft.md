@@ -25,7 +25,8 @@ regularizer toward the base model. Decision rule:
   or math CPT) → **full FT** (or much higher LoRA rank + all modules, and
   accept some gap).
 - Preserving base capabilities is itself a goal → LoRA's forgetting
-  resistance is a feature.
+  resistance is a feature. For methods that keep full-FT learning and limit
+  forgetting, see continual-learning.md §2.
 - **Scarce supervision (~hundreds of labeled examples) → restrict trainable
   capacity.** FAC's controlled trainable-scale ablation at ~200 samples
   `[paper 2602.10388]`: LoRA (41M params) 62.60 AUPRC > head-only (8K)

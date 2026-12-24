@@ -3,8 +3,9 @@ name: alchemist-playbook
 description: >-
   Evidence-based model-training recipes and run diagnosis (煉丹調參).
   Use for pretraining, midtraining, SFT, preference tuning, RLVR,
-  LoRA/QLoRA, or speech training; training hyperparameters, loss spikes,
-  data curation, compute budgets, stage evaluation, and experiment reports.
+  LoRA/QLoRA, or speech training; adding a capability without catastrophic
+  forgetting (continual learning, 防止遺忘); training hyperparameters, loss
+  spikes, data curation, compute budgets, stage evaluation, and experiment reports.
   Default implementation stack: NVIDIA NeMo (Nemotron recipes and steps,
   NeMo-RL, NeMo Gym environments); also use when the user mentions NeMo
   Gym, Nemotron, NeMo-RL, or Megatron-Bridge configs. Pure inference setup
@@ -98,6 +99,7 @@ checklist. Use multiple routes when the problem crosses topics.
 | Text-LLM starting config, consensus baseline, peak LR by size, cross-stage LR comparison | `references/text-llm-baselines.md` |
 | Pretraining, cosine/WSD, batch ramp, data mixes, midtraining/annealing (incl. 256K agentic midtraining), distillation, curriculum, edge architectures | `references/pretraining.md` |
 | SFT, DPO, SimPO, ORPO, KTO, PPO, GRPO, RLVR, reward models, model merging, weight editing, reasoning-data curation | `references/post-training.md` |
+| Adding or strengthening a capability without forgetting: catalyzed finetuning, RL experts → OPD, SDFT, replay, subspace and sparse tuning, feature-level evidence, LLM-authored weight edits, retention metrics | `references/continual-learning.md` |
 | Loss spikes, NaN, divergence, grad norms, precision, QK-norm, z-loss, MuonClip | `references/stability.md` |
 | LoRA, QLoRA, low-budget fine-tuning | `references/peft.md` |
 | ASR, speech translation, speech SSL, Whisper/OWSM, ESPnet | `references/speech.md` |

@@ -2,7 +2,7 @@
 type: architecture
 title: Repository architecture
 status: active
-updated: 2026-10-27
+updated: 2026-12-24
 ---
 
 # Architecture
@@ -58,7 +58,7 @@ flowchart LR
    available files. Missing facts prompt a question only when they affect
    the next decision; provisional work can continue.
 3. The **routing table** maps the topic to one or more reference files
-   (pretraining, post-training, stability, peft, speech, scaling-and-batch,
+   (pretraining, post-training, continual-learning, stability, peft, speech, scaling-and-batch,
    diagnostics, evaluation, experiment-tracking, nemo-stack, sources).
    Text-LLM baseline and cross-stage LR questions use
    `references/text-llm-baselines.md`.

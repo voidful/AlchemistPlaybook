@@ -127,6 +127,9 @@ target capability ↑   −   general capability forgotten   −   safety regres
 | Agentic-coding prep | identical-short-SFT SWE-bench / Terminal-Bench pass@1 **and** pass@k (decision signal); trend-only: LoCoDiff exact match / edit distance, RepoBench edit similarity, repository BPB, decisive-turn trace BPB | proxies rise long before post-SFT scores move — **never pick a blend or LR on them alone** (Nemotron 3.5 `[paper 2610.22019]`) |
 | Safety regression | harmful compliance, jailbreak ASR, false refusal | **prevent capability gains from eroding the safety boundary** |
 
+For adding a capability *after* SFT/RL, also log the worst retained drop and
+off-target drift: metrics in continual-learning.md §11.
+
 **Mid-training must own a fixed retention suite**, minimally:
 `general knowledge + Chinese + math + code + long-context + safety + target
 domain`. Watching only the target-domain benchmark is dangerous: the model can
