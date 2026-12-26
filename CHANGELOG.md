@@ -5,6 +5,13 @@ listed separately in each entry. The version here must match
 `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`
 (locked by `tests/test_doc_consistency.py`).
 
+## 1.8.4 — Read compact model and token counts
+
+- The estimator accepts K, M, B and T on count inputs. Invalid counts,
+  utilization and hourly prices now give a command-line error before calculation.
+- Rebuilt the skill archive and updated both plugin manifests. No changes
+  to training references or recommendation bands.
+
 ## 1.8.3 — Trace diagnostic advice to the relevant run
 
 - Separate possible causes, first checks and trial changes. Warmup spikes now

@@ -10,6 +10,7 @@ Subcommands:
 No third-party dependencies. All outputs label their assumptions.
 """
 import argparse
+import math
 import sys
 
 GPU_PEAK_TFLOPS = {  # dense BF16/FP16 peak, no sparsity
@@ -24,8 +25,32 @@ GPU_PEAK_TFLOPS = {  # dense BF16/FP16 peak, no sparsity
 }
 
 
+SCALES = {"T": 1e12, "B": 1e9, "M": 1e6, "K": 1e3}
+
+
+def quantity(text: str) -> float:
+    """Read a positive count in raw, scientific, or compact decimal notation."""
+    text = text.strip()
+    suffix = text[-1:].upper()
+    factor = SCALES.get(suffix, 1)
+    try:
+        value = float(text[:-1] if suffix in SCALES else text) * factor
+    except ValueError:
+        raise argparse.ArgumentTypeError("use a count such as 1.5B or 1.5e9") from None
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError("expected a positive, finite count")
+    return value
+
+
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return value
+
+
 def fmt(x: float) -> str:
-    for unit, div in (("T", 1e12), ("B", 1e9), ("M", 1e6), ("K", 1e3)):
+    for unit, div in SCALES.items():
         if abs(x) >= div:
             return f"{x / div:.3g}{unit}"
     return f"{x:.3g}"
@@ -138,34 +163,41 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
 
     f = sub.add_parser("flops", help="FLOPs / GPU-hours / cost")
-    f.add_argument("--params", type=float, required=True)
-    f.add_argument("--tokens", type=float, required=True)
-    f.add_argument("--gpus", type=int, default=0)
+    f.add_argument("--params", type=quantity, help="positive count, accepts K/M/B/T suffixes", required=True)
+    f.add_argument("--tokens", type=quantity, help="positive count, accepts K/M/B/T suffixes", required=True)
+    f.add_argument("--gpus", type=positive_int, default=0)
     f.add_argument("--gpu", choices=sorted(GPU_PEAK_TFLOPS), default="h100")
     f.add_argument("--mfu", type=float, default=0.40, help="Llama-3 reached 0.38-0.43")
     f.add_argument("--cost-per-hour", type=float, default=0.0)
     f.set_defaults(func=cmd_flops)
 
     c = sub.add_parser("chinchilla", help="compute-optimal check")
-    c.add_argument("--params", type=float)
-    c.add_argument("--tokens", type=float)
+    c.add_argument("--params", type=quantity, help="positive count, accepts K/M/B/T suffixes")
+    c.add_argument("--tokens", type=quantity, help="positive count, accepts K/M/B/T suffixes")
     c.set_defaults(func=cmd_chinchilla)
 
     b = sub.add_parser("batch", help="token-batch arithmetic")
-    b.add_argument("--gpus", type=int, required=True)
-    b.add_argument("--micro", type=int, required=True, help="sequences per GPU per fwd/bwd")
-    b.add_argument("--seq", type=int, required=True)
-    b.add_argument("--accum", type=int, default=1)
-    b.add_argument("--target-tokens", type=float, default=0)
-    b.add_argument("--params", type=float, default=0)
+    b.add_argument("--gpus", type=positive_int, required=True)
+    b.add_argument("--micro", type=positive_int, required=True, help="sequences per GPU per fwd/bwd")
+    b.add_argument("--seq", type=positive_int, required=True)
+    b.add_argument("--accum", type=positive_int, default=1)
+    b.add_argument("--target-tokens", type=quantity, help="positive count, accepts K/M/B/T suffixes", default=0)
+    b.add_argument("--params", type=quantity, help="positive count, accepts K/M/B/T suffixes", default=0)
     b.set_defaults(func=cmd_batch)
 
     l = sub.add_parser("lr", help="peak-LR ladder lookup")
-    l.add_argument("--params", type=float, required=True)
+    l.add_argument("--params", type=quantity, help="positive count, accepts K/M/B/T suffixes", required=True)
     l.add_argument("--stage", required=True, help="pretrain|sft|dpo|rl|lora")
     l.set_defaults(func=cmd_lr)
 
     a = p.parse_args()
+    if a.cmd == "flops":
+        if not 0 < a.mfu <= 1:
+            f.error("--mfu must be greater than 0 and at most 1")
+        if not math.isfinite(a.cost_per_hour) or a.cost_per_hour < 0:
+            f.error("--cost-per-hour must be finite and nonnegative")
+        if not math.isfinite(6.0 * a.params * a.tokens):
+            f.error("FLOP count is too large")
     a.func(a)
 
 

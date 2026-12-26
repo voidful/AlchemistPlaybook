@@ -1,6 +1,6 @@
 {
   "name": "alchemist-playbook",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "description": "Evidence-based model-training recipes and run diagnosis (煉丹調參). Covers pretraining, SFT, preference tuning, RLVR, LoRA/QLoRA, speech training, compute budgets, stage evaluation, and experiment reports. Uses task-specific references and preserves source provenance. Default implementation stack: NVIDIA NeMo (Nemotron recipes, NeMo-RL, NeMo Gym).",
   "interface": {
     "displayName": "Alchemist Playbook",

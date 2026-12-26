@@ -34,6 +34,31 @@ def ladder_lookup(stage, params):
     raise AssertionError(f"no {stage} band covers {params}")
 
 
+class TestQuantity(unittest.TestCase):
+    def test_units_and_scientific_notation(self):
+        for text, count in [("1000", 1000), ("1.25K", 1250), ("250m", 250e6),
+                            ("1.5B", 1.5e9), ("2t", 2e12), ("2e9", 2e9)]:
+            self.assertEqual(estimate.quantity(text), count)
+
+    def test_equivalent_cli_inputs(self):
+        for cmd in ["flops", "chinchilla"]:
+            self.assertEqual(run_cli(cmd, "--params", "1.5B", "--tokens", "30B"),
+                             run_cli(cmd, "--params", "1.5e9", "--tokens", "3e10"))
+        self.assertEqual(run_cli("lr", "--params", "1B", "--stage", "sft")[0], 0)
+        args = ["batch", "--micro", "2", "--gpus", "1", "--seq", "128"]
+        self.assertEqual(run_cli(*args, "--target-tokens", "2M"),
+                         run_cli(*args, "--target-tokens", "2000000"))
+
+    def test_diagnostic_for_bad_inputs(self):
+        for flag, value in [("--params", "0"), ("--params", "NaN"), ("--tokens", "1XY"),
+                            ("--tokens", "1e999"), ("--gpus", "-1"), ("--mfu", "0"),
+                            ("--mfu", "1.5"), ("--cost-per-hour", "-2")]:
+            rc, _, err = run_cli("flops", "--params", "1B", "--tokens", "2B", flag, value)
+            self.assertEqual(rc, 2)
+            self.assertIn(flag, err)
+            self.assertNotIn("Traceback", err)
+
+
 class TestFmt(unittest.TestCase):
     def test_unit_thresholds(self):
         self.assertEqual(estimate.fmt(999), "999")
