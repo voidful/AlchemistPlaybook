@@ -5,6 +5,15 @@ listed separately in each entry. The version here must match
 `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`
 (locked by `tests/test_doc_consistency.py`).
 
+## 1.8.3 — Trace diagnostic advice to the relevant run
+
+- Separate possible causes, first checks and trial changes. Warmup spikes now
+  lead to isolated schedule comparisons. SFT guidance distinguishes a
+  starting range from a stopping rule. Speech examples keep OWSM and
+  ESPnet schedules separate.
+- Point to recipe sections for benchmark values and settings. No new sources.
+- Rebuild the skill archive and synchronize both plugin versions.
+
 ## 1.8.2 — Catalyzed finetuning: official code, published scores, and the λ warning
 
 Knowledge:

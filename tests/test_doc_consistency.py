@@ -160,5 +160,25 @@ class TestVersionSync(unittest.TestCase):
                       f"version {claude['version']}")
 
 
+class TestDiagnosticEvidence(unittest.TestCase):
+    """A triage table should lead to an experiment and its evidence."""
+
+    def test_schedule_and_checkpoint_guidance(self):
+        rows = (REFS / "diagnostics.md").read_text(encoding="utf-8").splitlines()
+
+        def row(prefix):
+            return next(line for line in rows if line.startswith("| " + prefix))
+
+        warmup = row("Spike right after warmup")
+        self.assertIn("stability.md §", warmup)
+        self.assertIn("[heuristic]", warmup)
+        self.assertNotRegex(warmup, r"\d+→\d+|\d+%")
+        self.assertIn("post-training.md §2", row("Train loss falls"))
+        self.assertNotRegex(row("Train loss falls"), r"\d+\s*epochs?")
+        speech = row("ASR/speech diverges")
+        for section in ("speech.md §3", "speech.md §5"):
+            self.assertIn(section, speech)
+
+
 if __name__ == "__main__":
     unittest.main()

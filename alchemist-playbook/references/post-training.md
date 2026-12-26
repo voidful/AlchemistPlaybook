@@ -83,7 +83,9 @@ Rules that matter more than the LR:
   prompts teach the model to imitate users.
 - **Scale LR down with model size**: 5e-6 (8B) → 2e-6 (70B) in Tulu 3 —
   same inverse pattern as pretraining.
-- **1–2 epochs.** More epochs overfit style. Exception precedent:
+- **1–2 epochs** `[heuristic]` is a starting range for a short SFT
+  comparison. Select checkpoints by held-out task quality and retention.
+  Extra passes can overfit style, and validation loss alone can mislead.
   InstructGPT trained SFT 16 epochs — val loss overfit after 1 epoch but
   RM-judged quality kept improving `[paper]`; if downstream (preference)
   selection follows, mild SFT overfitting can be acceptable. LFM2 ran **3
