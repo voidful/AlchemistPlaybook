@@ -5,6 +5,14 @@ listed separately in each entry. The version here must match
 `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`
 (locked by `tests/test_doc_consistency.py`).
 
+## 1.8.5 — Trace a warmup spike from the logs
+
+- Link the symptom table and a narrow-screen checklist from the README.
+  The checklist separates batch timing, warmup duration and peak learning
+  rate, and explains when the evidence leaves the cause open.
+- Updated both plugin manifests and rebuilt the skill archive. No changes
+  to the recipe values or source inventory.
+
 ## 1.8.4 — Read compact model and token counts
 
 - The estimator accepts K, M, B and T on count inputs. Invalid counts,

@@ -6,6 +6,37 @@ architecture**. This ordering is empirical: FineWeb, OWSM v4, and SmolLM2
 all located their wins in data; PaLM/OLMo located spikes in batch×state;
 optimizer/architecture causes are real but rarer.
 
+## Warmup spike
+
+Loss jumps as warmup ends. Is the peak
+learning rate (LR) responsible?
+
+1. Align the same optimizer steps.
+   Plot loss, actual LR and grad norm.
+   Mark batch IDs and length changes.
+
+2. If the spike precedes the LR peak,
+   check the timing before blaming it.
+   If it tracks the same batch across
+   schedules, inspect that batch first.
+
+3. Test one change at a time.
+   Use a checkpoint from before the
+   schedules diverge. Keep data order
+   and seed fixed. Replay the baseline.
+   Then try each change separately.
+   - Longer warmup at the same peak.
+   - Lower peak LR at the same warmup.
+
+4. Compare the same steps and batches.
+   If a spike moves with the peak, that
+   supports a schedule effect. If the
+   baseline does not reproduce it,
+   leave the cause open.
+
+These checks are a `[heuristic]`.
+See [spike triage](stability.md).
+
 ## Symptom table
 
 Use the checks to distinguish hypotheses before changing a run. Treat an
@@ -15,7 +46,7 @@ Record the observation that would rule out your preferred explanation.
 
 | Symptom | Possible causes | First checks | Candidate interventions and evidence |
 | --- | --- | --- | --- |
-| Spike right after warmup ends | peak LR too high or warmup too short | align actual LR, grad-norm, batch IDs and any length ramp at the boundary | [stability.md §2](stability.md#2-spike-taxonomy) and [§3](stability.md#3-optimizer-stability-stack-cheap-do-first). `[heuristic]` Replay from before the schedules diverge. Test longer warmup and lower peak LR separately with the same data order. |
+| Spike right after warmup ends | peak LR too high or warmup too short | align actual LR, grad-norm, batch IDs and any length ramp at the boundary | [stability.md §2](stability.md#2-spike-taxonomy) and [§3](stability.md#3-optimizer-stability-stack-cheap-do-first). `[heuristic]` [Compare the replays](#warmup-spike) with one schedule change at a time. |
 | Random recoverable spikes | bad batch × stale Adam state (β₂); dirty data | replay the batch window on the same checkpoint | review the PaLM rewind and skip procedure (stability.md §1) and compare Adam settings to the run-specific examples in stability.md §3 |
 | Divergence (loss climbs, never recovers) | LR too high for current phase; logit growth | max attention/output logits | QK-norm, z-loss; lower LR; check schedule actually decays |
 | NaN at step ~1 | masking/label-shift bug; fp16 overflow; div-by-zero | overfit-1-batch test; all-masked rows | fix masks; fp32 norms/softmax; bf16 |

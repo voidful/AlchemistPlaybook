@@ -39,6 +39,10 @@ The [skill source](alchemist-playbook/SKILL.md) is plain Markdown with bundled r
 
 ## Use it
 
+To check a run yourself, start with the [symptom table](alchemist-playbook/references/diagnostics.md#symptom-table).
+If the loss jumps as the learning rate peaks, follow the [warmup spike checklist](alchemist-playbook/references/diagnostics.md#warmup-spike).
+It fits a narrow terminal and explains what would weaken the diagnosis.
+
 Ask a training question, or explicitly invoke `$alchemist-playbook` in Codex:
 
 ```text
