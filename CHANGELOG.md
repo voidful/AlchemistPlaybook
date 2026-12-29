@@ -5,6 +5,14 @@ listed separately in each entry. The version here must match
 `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`
 (locked by `tests/test_doc_consistency.py`).
 
+## 1.8.6 — List the choices made for the user
+
+- Recipes, configs and diagnoses now end with a decision list: numbered
+  choices the user did not specify, lettered alternatives, most influential
+  first. A reply such as "1b, 3a" changes only those items.
+- Updated both plugin manifests and rebuilt the skill archive. No changes
+  to the recipe values or source inventory.
+
 ## 1.8.5 — Trace a warmup spike from the logs
 
 - Link the symptom table and a narrow-screen checklist from the README.

@@ -125,6 +125,27 @@ success is not a successful training run. A reviewed eval definition is not
 an executed model evaluation. Parallel source reviews or independent evals
 can help larger tasks when the host permits them; they are not prerequisites.
 
+## Decision list
+
+When you deliver a recipe, config, or diagnosis, list the choices you made that the
+user did not specify, so they can check them before spending compute.
+
+- Put the choice with the most effect on the result first. Number each decision,
+  letter the alternatives, and mark the one you used.
+- Include definitions, scope, and edge cases you filled in, not only matters of style.
+- When the user replies "1b, 3a", change those items and whatever depends on them.
+  Leave the rest as it is, and say what changed.
+- Skip choices that do not affect the result. If you decided nothing for the user,
+  leave the list out.
+
+Example:
+
+- `1. Objective: a. DPO on the existing pairs (used) / b. GRPO with a verifier`
+- `2. Retention check: a. frozen capability slices (used) / b. loss on old data only`
+
+Values inside an option keep their evidence marking. Choosing an option does not
+authorize a training launch. Keep the list to one or two items for a short answer.
+
 ## Resources
 
 - `scripts/estimate.py`: `flops`, `chinchilla`, `batch`, and `lr` commands;
