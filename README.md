@@ -9,6 +9,8 @@ Recommendations connect your model, data, and budget to published runs and offic
 You get a sourced recipe or diagnosis, concrete config changes, and a way to verify the result.
 The skill can also estimate training compute and help record experiments.
 
+[Documentation](docs) · [Scripts](scripts) · [Tests](tests)
+
 ## Install
 
 ### Claude Code
